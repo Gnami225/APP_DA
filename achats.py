@@ -888,6 +888,8 @@ def _vue_bc(ctx):
             erreurs.append("Choisissez ou saisissez le fournisseur.")
         if not cond:
             erreurs.append("Choisissez les conditions de règlement.")
+        if not four:
+            erreurs.append("Choisissez le fournisseur.")
         sans_prix = [x["Désignation"] for x in tout if to_num(x["Prix unitaire HT"]) <= 0]
         if sans_prix:
             erreurs.append("Prix manquant pour : " + ", ".join(sans_prix))
@@ -1154,7 +1156,7 @@ def detail_bc(ctx, b: dict, key: str, annuler: bool = False):
 
 
 def modifier_bc(ctx, b: dict, l: pd.DataFrame, suffixe: str = ""):
-    """Modification d'un BC tant qu'il n'est pas validé (Émis ou Rejeté) : quantités, prix, remises, TVA,
+    """Modification d'un BC (admin, ou correction d'un BC rejeté) : fournisseur, quantités, prix, remises, TVA,
     codes parc, lignes retirées, conditions, magasin, observations. Un BC rejeté repart en validation."""
     id_bc, rejete = as_text(b["ID_BC"]), as_text(b["Statut"]) == "Rejeté"
     valide = as_text(b["Statut"]) == "Validé"  # seul l'admin modifie un BC validé ; il reste validé
@@ -1165,12 +1167,22 @@ def modifier_bc(ctx, b: dict, l: pd.DataFrame, suffixe: str = ""):
                        "Les quantités ne peuvent pas descendre sous les quantités déjà livrées.")
         p = params(ctx)
         conds = conditions(ctx)
+        four_act = as_text(b.get("Fournisseur")).upper()
+        fours = fournisseurs(ctx)
+        if four_act and four_act not in fours:
+            fours = [four_act] + fours
         c1, c2 = st.columns(2)
+        four = c1.selectbox("Fournisseur", fours, index=fours.index(four_act) if four_act in fours else None,
+                            accept_new_options=True, placeholder="Choisir ou saisir un nouveau fournisseur",
+                            key=f"mbc-four-{id_bc}{suffixe}")
+        four = as_text(four).strip().upper()
+        if four and four != four_act:
+            c1.caption(f"Changement : {four_act or '—'} → **{four}** (BC, lignes et réceptions déjà saisies).")
         cond_act = as_text(b["Condition règlement"])
         opts = conds if cond_act in conds or not cond_act else conds + [cond_act]
-        cond = c1.selectbox("Conditions de règlement", opts, index=opts.index(cond_act) if cond_act in opts else None,
+        cond = c2.selectbox("Conditions de règlement", opts, index=opts.index(cond_act) if cond_act in opts else None,
                             accept_new_options=True, key=f"mbc-cond-{id_bc}{suffixe}")
-        magasin = c2.text_input("Magasin", value=as_text(b.get("Magasin")), key=f"mbc-mag-{id_bc}{suffixe}")
+        magasin = st.text_input("Magasin", value=as_text(b.get("Magasin")), key=f"mbc-mag-{id_bc}{suffixe}")
         obs = st.text_input("Observations", value=as_text(b.get("Observations")), key=f"mbc-obs-{id_bc}{suffixe}")
 
         # quantité maximale par ligne de DA : quantité DA - commandé dans les autres BC actifs
@@ -1223,6 +1235,8 @@ def modifier_bc(ctx, b: dict, l: pd.DataFrame, suffixe: str = ""):
             erreurs.append("Le BC doit garder au moins un article (sinon, annulez-le).")
         if not cond:
             erreurs.append("Choisissez les conditions de règlement.")
+        if not four:
+            erreurs.append("Choisissez le fournisseur.")
         sans_prix = [x["Désignation"] for x in gardees if to_num(x["Prix unitaire HT"]) <= 0]
         if sans_prix:
             erreurs.append("Prix manquant pour : " + ", ".join(sans_prix))
@@ -1252,18 +1266,24 @@ def modifier_bc(ctx, b: dict, l: pd.DataFrame, suffixe: str = ""):
                      "Remise %": to_num(x["Remise %"]), "TVA %": to_num(x["TVA %"])}
             if ligne["Quantité"] <= 0:
                 changes[x["ID_LigneBC"]] = {"Statut livraison": LIGNE_BC_RETIREE, "Quantité": 0, "Montant HT": 0,
-                                            "Montant TVA": 0}
+                                            "Montant TVA": 0, "Fournisseur": four}
                 continue
             ligne.update({"Montant HT": montant_ligne(x["Quantité"], x["Prix unitaire HT"], x["Remise %"]),
-                          "Montant TVA": round(tva_ligne(x), 2), "Fournisseur": as_text(b["Fournisseur"]),
+                          "Montant TVA": round(tva_ligne(x), 2), "Fournisseur": four,
                           **_ref_ligne(ctx, x)})
             changes[x["ID_LigneBC"]] = ligne
         for idl in set(v["ID_LigneBC"]) - set(ed["ID_LigneBC"]):  # lignes supprimées du tableau
             changes[idl] = {"Statut livraison": LIGNE_BC_RETIREE, "Quantité": 0, "Montant HT": 0, "Montant TVA": 0}
         with st.spinner("Enregistrement…"):
             store.update_many("BC_LIGNES", "ID_LigneBC", changes)
+            if four != four_act:
+                _ajoute_fournisseurs(ctx, [four])
+                lv = store.read("LIVRAISONS")
+                ids_lv = lv.loc[lv["ID_BC"].map(as_text) == id_bc, "ID_Livraison"].map(as_text)
+                if len(ids_lv):
+                    store.update_many("LIVRAISONS", "ID_Livraison", {i: {"Fournisseur": four} for i in ids_lv})
             store.update("BC", "ID_BC", id_bc, {
-                "Condition règlement": as_text(cond), "Magasin": magasin.strip(), "Observations": obs.strip(),
+                "Fournisseur": four, "Condition règlement": as_text(cond), "Magasin": magasin.strip(), "Observations": obs.strip(),
                 "Code Parc": ", ".join(dict.fromkeys(as_text(x["Code parc"]).upper() for x in gardees
                                                      if as_text(x["Code parc"]))),
                 "Total HT": tot["Total HT"], "Montant TVA": tot["Montant TVA"], "Total TTC": tot["Total TTC"],
@@ -1628,6 +1648,66 @@ def _vue_fournisseurs(ctx):
 
 
 # =========================================================================== paramètres (admin)
+def _chantiers(ctx):
+    """Liste des chantiers proposés dans les DA, BC, filtres et profils. Rien n'est supprimé : on désactive."""
+    st.markdown("##### Chantiers")
+    store = ctx.get_store()
+    ch = store.read("CHANTIERS").copy()
+    for c in ("Code Chantier", "Nom Chantier", "Localisation", "Chef de chantier", "Email validateur"):
+        ch[c] = ch[c].map(as_text)
+    ch["Actif"] = ch["Actif"].map(lambda v: as_text(v) == "" or as_text(v).upper() in ("TRUE", "VRAI", "1", "OUI"))
+    st.caption("Chantiers proposés dans les demandes d'achat, les BC et les filtres. Pour retirer un chantier, "
+               "décochez « Actif » (il reste visible dans l'historique).")
+    v = st.session_state.get("chx-v", 0)
+    ed = st.data_editor(
+        ch[["Code Chantier", "Nom Chantier", "Localisation", "Chef de chantier", "Email validateur", "Actif"]],
+        hide_index=True, width="stretch", num_rows="fixed", disabled=["Code Chantier"], key=f"chx-ed-{v}",
+        column_config={"Actif": st.column_config.CheckboxColumn()})
+    with st.form(f"chx-aj-{v}", clear_on_submit=True, border=True):
+        st.markdown("**Ajouter un chantier**")
+        a1, a2, a3 = st.columns(3)
+        code = a1.text_input("Code (court, unique)", placeholder="ex. GARAGE")
+        nom = a2.text_input("Nom affiché", placeholder="ex. Garage")
+        loc = a3.text_input("Localisation (facultatif)")
+        ajout = st.form_submit_button("➕ Ajouter le chantier")
+    if ajout:
+        code_n = re.sub(r"\s+", "-", code.strip().upper())
+        if not code_n:
+            st.error("Indiquez le code du chantier.")
+            return
+        if code_n in set(ch["Code Chantier"].str.upper()):
+            st.error(f"Le chantier {code_n} existe déjà.")
+            return
+        store.append("CHANTIERS", [{"Code Chantier": code_n, "Nom Chantier": nom.strip() or code_n,
+                                    "Localisation": loc.strip(), "Actif": "TRUE"}])
+        ctx.refresh()
+        st.session_state["chx-v"] = v + 1
+        st.session_state["chx-msg"] = f"Chantier {code_n} ajouté : il est proposé dès maintenant dans les DA et BC."
+        st.rerun()
+    if st.session_state.get("chx-msg"):
+        st.success(st.session_state.pop("chx-msg"))
+    avant = ch.set_index("Code Chantier")
+    changes = {}
+    for r in ed.to_dict("records"):
+        c = r["Code Chantier"]
+        nouv = {k: (("TRUE" if r[k] else "FALSE") if k == "Actif" else as_text(r[k]))
+                for k in ("Nom Chantier", "Localisation", "Chef de chantier", "Email validateur", "Actif")}
+        anc = avant.loc[c] if c in avant.index else None
+        if anc is not None and isinstance(anc, pd.DataFrame):
+            anc = anc.iloc[0]
+        diff = {k: x for k, x in nouv.items() if anc is None or
+                (x != ("TRUE" if anc["Actif"] else "FALSE") if k == "Actif" else x != as_text(anc[k]))}
+        if diff:
+            changes[c] = diff
+    if changes and st.button(f"Enregistrer les modifications ({len(changes)} chantier(s))", key="chx-save",
+                             type="primary"):
+        store.update_many("CHANTIERS", "Code Chantier", changes)
+        ctx.refresh()
+        st.session_state["chx-v"] = v + 1
+        st.session_state["chx-msg"] = "Chantiers mis à jour."
+        st.rerun()
+
+
 def onglet_parametres(ctx):
     p = params(ctx)
     st.markdown("##### Paramètres de l'application")
@@ -1653,6 +1733,8 @@ def onglet_parametres(ctx):
                 ctx.refresh()
                 st.success("Paramètres enregistrés.")
                 st.rerun()
+    _chantiers(ctx)
+
     st.markdown("##### Conditions de règlement")
     cond = pd.DataFrame({"Condition": conditions(ctx)})
     ed = st.data_editor(cond, num_rows="dynamic", hide_index=True, width="stretch", key="cond-ed")
