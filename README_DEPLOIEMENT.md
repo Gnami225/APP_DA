@@ -286,3 +286,54 @@ Nouveaux fichiers `fiches_stock.py`, `stats_stock.py` ; `magasin.py`, `stats.py`
   les reliquats plus anciens restent visibles dans Suivi livraisons.
 - Seul l'administrateur modifie ou annule un BC (tous statuts) ; l'acheteur voit et retélécharge.
 - Filtre Chantier dans Validation BC et Liste des BC.
+
+## Optimisation de la vitesse (01/12/2026)
+Aucune fonctionnalité ne change. Ce qui est plus rapide :
+- Après un enregistrement, l'app ne retélécharge plus toute la base : seuls les onglets modifiés sont relus
+  (le bouton 🔄 relit toujours tout).
+- Les calculs lourds ne sont plus refaits à chaque clic : article le plus proche dans « Articles à cataloguer »,
+  conversion des dates, exports Excel (fabriqués seulement au clic sur « Exporter » / « Télécharger »).
+- Les onglets du module Logistique ne sont lus qu'à l'ouverture du module.
+- requirements.txt : streamlit>=1.67 (téléchargements fabriqués au clic).
+
+## Module Logistique (01/12/2026)
+Nouvel onglet **Logistique** :
+- **📝 Saisie du jour** : une ligne par engin du chantier (compteur de la veille reporté), statut du jour, activité,
+  compteurs, conducteur, difficultés ; remplissage par l'IA depuis une photo / un PDF / un Excel de la fiche de
+  pointage ou depuis un texte dicté (micro du clavier du téléphone). Contrôles : compteur reculé, compteur de début
+  différent de la veille, utilisation anormale, tarif manquant.
+- **🧾 Compte rendu** : indicateurs du jour, notes / dictée du gestionnaire, rédaction par l'IA (modifiable),
+  PDF imprimable, historique (et archivage Drive s'il est configuré).
+- **⛽ Carburant** : consommation théorique (fiches constructeur) comparée au carburant réellement servi (sorties du
+  magasin saisies avec le code parc + pleins hors magasin), méthode plein à plein, ajustement des consommations sur
+  le réel observé.
+- **💰 Facturation interne** : prestations valorisées au tarif (heure, jour, km ou forfait), imputées au chantier
+  bénéficiaire ; états de facturation numérotés (EFL-AAAA-NNNN) en PDF ; annulation par l'admin.
+- **📊 Tableau de bord** : heures, km, carburant théorique et réel, prestations par chantier et par mois, taux
+  d'utilisation, disponibilité, rentabilité par équipement, export Excel.
+- **⚙️ Parc & tarifs** : affectation des engins aux chantiers, conducteurs, consommations ; tarifs de base et coûts
+  fixes par catégorie (administrateur, catégories ajoutables) ; import du parc.
+
+Profils : **Logistique** (gestionnaire : tout), **Pointeur** (saisie du jour de son chantier uniquement),
+**Direction** (consultation), **Admin** (tout + tarifs). Créez les accès dans Administration › Utilisateurs & accès
+en choisissant le rôle (et le chantier pour un pointeur).
+
+Mise en route :
+1. Remplacer les fichiers sur GitHub, Reboot.
+2. Logistique › ⚙️ Parc & tarifs › Importer le parc : fichier **PARC_LOGISTIQUE.xlsx** (142 équipements).
+3. Renseigner les tarifs de base et coûts fixes par catégorie (administrateur), puis affecter les engins aux chantiers.
+4. Paramètres (Administration › Paramètres) : prix du gasoil (725 F/L), écart toléré (20 %), part facturée des
+   mises à disposition (0 %), limites km et heures par jour.
+
+## Graphiques premium, tableau de bord supply chain, rapports avec graphiques (01/12/2026)
+- Tous les graphiques de l'app (Statistiques, Analyses, Stocks, Logistique) : cartes encadrées, palette de couleurs
+  validée (ordre fixe, lisible par les daltoniens), survol qui met en avant l'élément pointé, valeurs écrites,
+  tableau des valeurs sous chaque graphique ; indicateurs en tuiles avec mini-courbe mensuelle.
+- Nouvel onglet **Supply chain** (Admin, Direction) : achats, flux DA → BC → livraison, stocks, carburant,
+  logistique ; vues **par chantier** et **par équipement** ; rapport **PDF avec graphiques** et **Excel avec
+  graphiques**.
+- Logistique : graphiques dans le compte rendu du jour (PDF), dans l'état de facturation (PDF), rapport de période
+  (PDF) et Excel avec graphiques depuis le tableau de bord ; nouveaux graphiques par chantier et par équipement.
+- Statistiques / Analyses : dépense par équipement (code parc), évolution par chantier, matrice chantiers ×
+  familles, demandes par équipement et par chantier, achats par chantier et par équipement.
+- requirements.txt : ajout de matplotlib (graphiques des PDF).

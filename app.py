@@ -23,19 +23,21 @@ import catalogage
 import assistant
 import assistant_da
 import bl
+import logistique
+import supply
 import magasin
 import ia
 import graphs
 import prix
 import stats
 from schema import (TABLES, ANCIENS_STATUTS, COLISAGES, DA_EN_ATTENTE, PRIORITES, ROLES, ROLES_ACHATS, ROLES_ADMIN, ROLES_BL, ROLES_DA, CIVILITES, ROLES_STOCK_VUE,
-                    ROLES_DG, ROLES_VALID_BC, ROLES_VALID_DA, STATUTS, STATUTS_LIGNE, LIGNE_BC_RETIREE)
+                    ROLES_DG, ROLES_LOG_VUE, ROLES_SC, ROLES_VALID_BC, ROLES_VALID_DA, STATUTS, STATUTS_LIGNE, LIGNE_BC_RETIREE)
 from storage import ExcelStore, GoogleSheetStore
 
 APP_DIR = Path(__file__).resolve().parent
 LOGO = find_logo()
 _u = st.session_state.get("user") or {}
-LARGE = {"Admin", "Acheteur", "Direction"}  # rôles qui travaillent sur des tableaux : page large
+LARGE = {"Admin", "Acheteur", "Direction", "Logistique"}  # rôles qui travaillent sur des tableaux : page large
 st.set_page_config(page_title="DA Chantier PWC", page_icon=str(LOGO) if LOGO else "📋",
                    layout="wide" if _u.get("Rôle") in LARGE else "centered")
 ORANGE = "#F29200"
@@ -51,7 +53,18 @@ div.block-container{{padding-top:3.2rem;padding-bottom:3rem}}
   background:{ORANGE};color:#141414;margin-left:.3rem}}
 div[data-baseweb="tab-list"] button[aria-selected="true"] p{{color:{ORANGE};font-weight:700}}
 div[data-testid="stMetricValue"]{{color:{ORANGE}}}
-[data-testid="stMarkdownContainer"] h5{{color:{ORANGE}}}
+[data-testid="stMarkdownContainer"] h5{{color:#191919;font-size:1rem;font-weight:700;letter-spacing:.01em;
+  margin-bottom:.1rem}}
+/* présentation « premium » : cartes des graphiques et des indicateurs */
+div[class*="st-key-carte-"]{{border-radius:14px!important;border:1px solid #ecebe6!important;
+  box-shadow:0 1px 2px rgba(20,20,20,.04),0 6px 18px rgba(20,20,20,.05);padding:.35rem .6rem .2rem;
+  background:var(--background-color, #fff)}}
+div[data-testid="stMetric"]{{border-radius:14px;box-shadow:0 1px 2px rgba(20,20,20,.04),0 6px 18px rgba(20,20,20,.05);
+  border-left:4px solid {ORANGE}!important}}
+div[data-testid="stMetricLabel"] p{{font-size:.82rem;color:#666666;font-weight:600;text-transform:none}}
+div[data-testid="stMetricValue"]{{font-weight:700;letter-spacing:-.01em}}
+.pwc-section{{font-size:1.05rem;font-weight:800;color:#191919;margin:1.1rem 0 .35rem;padding-left:.6rem;
+  border-left:4px solid {ORANGE}}}
 </style>""", unsafe_allow_html=True)
 
 
@@ -114,7 +127,7 @@ def get_store():
     sa, sheet_id = _service_account(), _secret("SHEET_ID")
     if sa and sheet_id:
         try:
-            return _store_google(sheet_id, VERSION_SCHEMA)
+            return _Trace(_store_google(sheet_id, VERSION_SCHEMA))
         except Exception as exc:
             code = getattr(exc, "code", "")
             aide = {403: "accès refusé : partagez le Google Sheet avec l'adresse du compte de service (Éditeur) "
@@ -130,6 +143,12 @@ def get_store():
         st.stop()
     path = os.environ.get("DA_EXCEL_PATH", str(APP_DIR / "data" / "PWC_DA_local.xlsx"))
     Path(path).parent.mkdir(parents=True, exist_ok=True)
+    return _Trace(_store_excel(path, VERSION_SCHEMA))
+
+
+@st.cache_resource(show_spinner=False)
+def _store_excel(path: str, version_schema: str):
+    """Fichier Excel local : ouvert (et son schéma vérifié) une seule fois par serveur."""
     return ExcelStore(path)
 
 
@@ -155,36 +174,95 @@ def _services_pwc() -> bool:
 # mémoire du serveur sans copie (cache_resource) : chaque lecture est instantanée.
 STATIQUES = ["ARTICLES", "PARC", "CHANTIERS", "SERVICES", "UTILISATEURS", "PARAMETRES", "CONDITIONS_REGLEMENT",
              "FOURNISSEURS", "PRIX_HISTORIQUE"]
-TTL = {"statique": 900, "dynamique": 180}
+# Onglets lus seulement quand un écran en a besoin (module Logistique : gros volumes), gardés 3 min
+A_LA_DEMANDE = set(getattr(__import__("schema"), "TABLES_A_LA_DEMANDE", ()))
+TTL = {"statique": 900, "dynamique": 180, "demande": 180}
 
 
 @st.cache_resource(show_spinner=False)
 def _memoire() -> dict:
     import threading
     return {"lock": threading.Lock(), "statique": None, "dynamique": None, "t_statique": 0.0, "t_dynamique": 0.0,
-            "version": 0}
+            "version": 0, "demande": {}, "t_demande": {}, "ecrites": set(), "a_relire": set()}
+
+
+class _Trace:
+    """Enveloppe de la base : note les onglets modifiés, pour ne relire QUE ceux-là après un enregistrement
+    (au lieu de retélécharger toute la base)."""
+
+    def __init__(self, store):
+        self._store = store
+
+    def __getattr__(self, nom):
+        return getattr(self._store, nom)
+
+    def _note(self, table):
+        _memoire()["ecrites"].add(table)
+
+    def append(self, table, rows):
+        self._note(table)
+        return self._store.append(table, rows)
+
+    def update(self, table, key_col, key, values):
+        self._note(table)
+        return self._store.update(table, key_col, key, values)
+
+    def update_many(self, table, key_col, changes):
+        self._note(table)
+        return self._store.update_many(table, key_col, changes)
+
+    def rewrite(self, table, df):
+        self._note(table)
+        return self._store.rewrite(table, df)
+
+
+def _lire(tables: list[str]) -> dict:
+    store = get_store()
+    try:
+        return store.read_all(tables)
+    except TypeError:  # connexion créée par une version précédente du code
+        return {t: d for t, d in store.read_all().items() if t in tables}
 
 
 def _load_all() -> dict:
-    """Base en mémoire : un appel Google par groupe d'onglets à recharger, puis lectures instantanées."""
+    """Base en mémoire : un appel Google pour les onglets à (re)lire, puis lectures instantanées."""
     import time
     m = _memoire()
     with m["lock"]:
         maintenant = time.time()
         a_lire = [g for g in ("statique", "dynamique") if m[g] is None or maintenant - m["t_" + g] > TTL[g]]
-        if a_lire:
+        relire = {t for t in m["a_relire"] if t not in A_LA_DEMANDE}
+        if a_lire or relire:
             _services_pwc()
-            tables = [t for t in TABLES if (t in STATIQUES) == ("statique" in a_lire)] if len(a_lire) == 1 else None
-            store = get_store()
-            try:
-                data = store.read_all(tables)
-            except TypeError:  # connexion créée par une version précédente du code
-                data = store.read_all()
+            tables = [t for t in TABLES if t not in A_LA_DEMANDE and
+                      ((("statique" if t in STATIQUES else "dynamique") in a_lire) or t in relire)]
+            data = _lire(tables)
             for g in a_lire:
                 m[g] = {t: df for t, df in data.items() if (t in STATIQUES) == (g == "statique")}
                 m["t_" + g] = maintenant
+            for t in relire:  # onglets modifiés : seuls eux sont relus
+                if t in data:
+                    m["statique" if t in STATIQUES else "dynamique"][t] = data[t]
+            m["a_relire"] -= relire
             m["version"] += 1
         return {**m["statique"], **m["dynamique"]}
+
+
+def _load_demande(table: str):
+    """Onglet lu à la demande (première ouverture de l'écran, puis toutes les 3 min ou après modification)."""
+    import time
+    m = _memoire()
+    with m["lock"]:
+        maintenant = time.time()
+        if (table not in m["demande"] or maintenant - m["t_demande"].get(table, 0) > TTL["demande"]
+                or table in m["a_relire"]):
+            df = _lire([table]).get(table)
+            if df is not None:
+                df.attrs["lu_le"] = maintenant  # horodatage propre : n'invalide pas les calculs du reste de l'app
+            m["demande"][table] = df
+            m["t_demande"][table] = maintenant
+            m["a_relire"].discard(table)
+        return m["demande"][table]
 
 
 _COLONNES_REQUISES = {"UTILISATEURS": ["Email", "Nom", "Rôle", "Chantier", "Service", "Actif", "PIN", "Poste",
@@ -192,7 +270,7 @@ _COLONNES_REQUISES = {"UTILISATEURS": ["Email", "Nom", "Rôle", "Chantier", "Ser
 
 
 def load(table: str) -> pd.DataFrame:
-    df = _load_all().get(table)
+    df = _load_demande(table) if table in A_LA_DEMANDE else _load_all().get(table)
     if df is None:  # onglet pas encore créé dans la base : table vide
         df = pd.DataFrame(columns=TABLES.get(table, []))
     df = df.copy(deep=False)  # protège les données en mémoire (copie légère, instantanée)
@@ -209,12 +287,19 @@ def load(table: str) -> pd.DataFrame:
     return df
 
 
-def refresh(statique: bool = True):
-    """Après un enregistrement : relit la base au prochain affichage (seulement les onglets de saisie si
-    statique=False)."""
+def refresh(statique: bool = True, complet: bool = False):
+    """Après un enregistrement : au prochain affichage, seuls les onglets modifiés sont relus.
+    complet=True (bouton 🔄) ou aucun onglet modifié connu : relit la base comme avant (seulement les onglets
+    de saisie si statique=False)."""
     m = _memoire()
     with m["lock"]:
+        if m["ecrites"] and not complet:
+            m["a_relire"] |= m["ecrites"]
+            m["ecrites"].clear()
+            return
+        m["ecrites"].clear()
         m["dynamique"] = None
+        m["demande"].clear()
         if statique:
             m["statique"] = None
 
@@ -1754,6 +1839,21 @@ def _analyses_da():
            .sort_values("DA", ascending=False).reset_index())
     graphs.barres(top, "Désignation", "DA", "Articles les plus demandés (nombre de DA)", "da-top",
                   infos=["Quantité", "Colisage", "Références"], table=top.head(100))
+    c1, c2 = st.columns(2)
+    with c1:
+        eqp = lg2.loc[lg2["Code_Parc"].map(as_text) != ""].assign(Équipement=lambda x: x["Code_Parc"].map(
+            lambda c: as_text(c).upper()))
+        graphs.barres(eqp.groupby("Équipement").agg(DA=("ID_DA", "nunique"), Lignes=("ID_Ligne", "size"))
+                      .reset_index(), "Équipement", "DA", "Demandes par équipement (code parc)", "da-eq",
+                      infos=["Lignes"], aide="Lignes de DA saisies pour un engin ou un camion.")
+    with c2:
+        dl = lg2.merge(da[["ID_DA", "Chantier"]], on="ID_DA", how="left")
+        dl["Chantier"] = dl["Chantier"].map(lambda c: noms_ch.get(as_text(c), as_text(c)) or "—")
+        graphs.barres(dl.groupby("Chantier").agg(Lignes=("ID_Ligne", "size"), DA=("ID_DA", "nunique")).reset_index(),
+                      "Chantier", "Lignes", "Articles demandés par chantier", "da-art-ch", infos=["DA"],
+                      couleur=graphs.SERIES[2])
+    graphs.histogramme(delai, "Délai total de validation des DA", "da-delai", unite="jours", pas=1,
+                       repere=float(delai.median()) if len(delai) else None, repere_txt="médiane")
     choix = st.selectbox("Détail par référence pour", top["Désignation"].unique(), index=None,
                          placeholder="Choisir un type d'article (ex. BETON PRET A L'EMPLOI)")
     if choix:
@@ -1763,15 +1863,20 @@ def _analyses_da():
         graphs.barres(det, "Référence", "Quantité", f"{choix} : quantités demandées par référence", "da-det",
                       fmt=",.2~f", infos=["Colisage", "DA"])
 
-    flat = lg.merge(da[["ID_DA", "Statut", "Priorité", "Demandeur", "Responsable", "Date besoin",
-                        "Validé par", "Date validation", "Motif rejet"]], on="ID_DA", how="left")
-    out = io.BytesIO()
-    with pd.ExcelWriter(out, engine="openpyxl") as xw:
-        flat.to_excel(xw, sheet_name="Lignes_DA", index=False)
-        da.drop(columns=["_date", "_val", "_visa", "Mois"]).to_excel(xw, sheet_name="DA", index=False)
-        for t in ("VALIDATIONS_DA", "BC", "BC_LIGNES", "LIVRAISONS", "TCP", "TCP_OFFRES"):
-            load(t).to_excel(xw, sheet_name=t, index=False)
-    st.download_button("Exporter la base pour analyse (Excel)", out.getvalue(),
+    autres = {t: load(t) for t in ("VALIDATIONS_DA", "BC", "BC_LIGNES", "LIVRAISONS", "TCP", "TCP_OFFRES")}
+
+    def _export() -> bytes:  # fabriqué seulement au clic (et non à chaque affichage de la page)
+        flat = lg.merge(da[["ID_DA", "Statut", "Priorité", "Demandeur", "Responsable", "Date besoin",
+                            "Validé par", "Date validation", "Motif rejet"]], on="ID_DA", how="left")
+        out = io.BytesIO()
+        with pd.ExcelWriter(out, engine="openpyxl") as xw:
+            flat.to_excel(xw, sheet_name="Lignes_DA", index=False)
+            da.drop(columns=["_date", "_val", "_visa", "Mois"]).to_excel(xw, sheet_name="DA", index=False)
+            for t, df in autres.items():
+                df.to_excel(xw, sheet_name=t, index=False)
+        return out.getvalue()
+
+    st.download_button("Exporter la base pour analyse (Excel)", _export,
                        file_name=f"Export_DA_{date.today():%Y%m%d}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
@@ -1839,7 +1944,7 @@ def main():
     h1.markdown(f'<div class="pwc-bar"><div class="t">DA <span>Chantier</span> PWC</div>'
                 f'<div class="u">{user["Nom"]}{badge}</div></div>', unsafe_allow_html=True)
     if h0.button("🔄", help="Actualiser les données (DA et BC saisis par les autres)"):
-        refresh()
+        refresh(complet=True)
         st.rerun()
     if h2.button("Quitter"):
         st.session_state.clear()
@@ -1865,6 +1970,10 @@ def main():
         onglets["Magasin"] = lambda: magasin.onglet_magasin(ctx)
     if role in ROLES_STOCK_VUE:
         onglets["Stocks"] = lambda: magasin.vue_stocks(ctx)
+    if role in ROLES_SC:  # tableau de bord supply chain (achats, flux, stocks, carburant, logistique)
+        onglets["Supply chain"] = lambda: supply.onglet_supply(ctx)
+    if role in ROLES_LOG_VUE:  # module Logistique (activité des engins, carburant, facturation interne)
+        onglets["Logistique"] = lambda: logistique.onglet_logistique(ctx)
     if admin:
         onglets["Administration"] = lambda: onglet_admin(user)
         onglets["Statistiques"] = lambda: stats.onglet_statistiques(ctx)  # administrateurs uniquement

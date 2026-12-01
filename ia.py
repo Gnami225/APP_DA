@@ -145,7 +145,9 @@ FONCTIONS = {
     "vue_sourcing": "Cotations (sourcing)", "_table_decisions": "Catalogage (propositions)",
     "_catalogage_auto": "Catalogage automatique", "lire_devis": "TCP : lecture des devis",
     "modifier_offres": "TCP : saisie en langage naturel", "recommander_tcp": "TCP : recommandation",
-    "motif_tcp": "TCP : rédaction du motif", "lire_fiche_stock": "Magasin : lecture des fiches de stock"}
+    "motif_tcp": "TCP : rédaction du motif", "lire_fiche_stock": "Magasin : lecture des fiches de stock",
+    "lire_pointage": "Logistique : lecture fiche de pointage", "saisie_journal": "Logistique : saisie dictée",
+    "rapport_journalier": "Logistique : compte rendu du jour"}
 _JOURNAL = {"lignes": [], "depuis": None, "store": None}
 
 
@@ -157,7 +159,7 @@ def brancher_conso(get_store):
 def _appelant() -> str:
     """Fonction de l'application à l'origine de l'appel (pour le compteur de consommation)."""
     import inspect
-    pile = inspect.stack()[2:40]
+    pile = inspect.stack(0)[2:40]  # sans relire les fichiers source (beaucoup plus rapide)
     for f in pile:
         if f.function in FONCTIONS:
             return FONCTIONS[f.function]
@@ -773,6 +775,75 @@ def lire_fiche_stock(nom: str, contenu: bytes, magasin: str = "") -> dict:
                      [bloc_fichier(nom, contenu, max_px=2200),
                       {"type": "text", "text": f"Magasin attendu : {magasin or 'inconnu'}. Lis la fiche."}],
                      _OUTIL_FICHE, max_tokens=8000)
+
+
+# =========================================================================== 2 bis. logistique (pointage, compte rendu)
+_LIGNE_POINTAGE = {"type": "object", "properties": {
+    "code_parc": {"type": "string", "description": "code parc de la liste fournie (ex. PELL01, BE1003) ; vide si "
+                                                   "l'engin n'est pas reconnu"},
+    "texte_engin": {"type": "string", "description": "engin tel qu'écrit / dit (immatriculation, surnom…)"},
+    "conducteur": {"type": "string"},
+    "statut": {"type": "string", "enum": ["En activité", "À disposition", "En panne", "Au garage", "Non affecté", ""]},
+    "activite": {"type": "string", "description": "travaux réalisés, phrase courte"},
+    "compteur_debut": {"type": ["number", "null"]}, "compteur_fin": {"type": ["number", "null"]},
+    "heures": {"type": ["number", "null"], "description": "heures de marche si écrites (sinon null)"},
+    "voyages": {"type": ["number", "null"]}, "charge": {"type": "string", "description": "charge transportée"},
+    "carburant_l": {"type": ["number", "null"], "description": "litres de carburant servis ce jour, si notés"},
+    "chantier": {"type": "string", "description": "chantier si différent de celui de la fiche"},
+    "difficultes": {"type": "string"}, "observations": {"type": "string"},
+    "doute": {"type": "boolean"}}}
+_OUTIL_POINTAGE = {
+    "name": "pointage",
+    "description": "Activités du jour par engin / camion (une ligne par équipement).",
+    "input_schema": {"type": "object", "properties": {
+        "date": {"type": "string", "description": "AAAA-MM-JJ si écrite / dite, sinon vide"},
+        "chantier": {"type": "string"}, "lignes": {"type": "array", "items": _LIGNE_POINTAGE},
+        "remarques": {"type": "string", "description": "ce que tu n'as pas pu lire ou rattacher"}},
+        "required": ["lignes"]}}
+_SYS_POINTAGE = (CONTEXTE_PWC + " Tu aides le gestionnaire logistique à saisir l'activité journalière des engins et "
+                 "camions : statut du jour, compteurs (kilométrage pour les camions et véhicules, compteur horaire "
+                 "pour les engins), activité, conducteur, difficultés. Rattache chaque équipement à un code de la "
+                 "liste du parc (code, immatriculation, type, marque) ; si tu ne trouves pas, laisse code_parc vide et "
+                 "recopie le texte. Ne devine pas les chiffres : recopie-les tels qu'écrits ou dits ; null s'ils "
+                 "manquent. Un engin « en panne », « au garage », « à l'arrêt faute de travail » (= À disposition) "
+                 "doit avoir ce statut. Marque doute = true quand c'est difficile à lire.")
+
+
+def _parc_txt(parc: list[dict]) -> str:
+    return "\n".join(f"{p.get('Code_Parc')} | {p.get('Catégorie')} | {p.get('Immatriculation', '')} | "
+                     f"{p.get('Marque / Modèle', '')} | {p.get('Unité compteur', '')}" for p in parc)[:60000]
+
+
+def lire_pointage(nom: str, contenu: bytes, parc: list[dict], chantier: str = "") -> dict:
+    """Fiche de pointage / rapport de dispatching (photo, PDF, Excel) -> lignes d'activité."""
+    return structure(_SYS_POINTAGE, [bloc_fichier(nom, contenu, max_px=2200), {"type": "text", "text": (
+        f"Chantier attendu : {chantier or 'inconnu'}.\nParc (code | catégorie | immatriculation | modèle | "
+        f"compteur) :\n{_parc_txt(parc)}\n\nLis la fiche ligne par ligne.")}], _OUTIL_POINTAGE, max_tokens=8000)
+
+
+def saisie_journal(phrase: str, parc: list[dict], lignes: list[dict], chantier: str = "") -> dict:
+    """Texte ou dictée du gestionnaire -> lignes d'activité à ajouter / compléter."""
+    deja = [{k: l.get(k) for k in ("Code_Parc", "Statut jour", "Compteur début", "Compteur fin", "Activité")}
+            for l in lignes][:200]
+    return structure(_SYS_POINTAGE + " Le texte vient d'une dictée : il peut contenir des fautes de transcription "
+                     "(« pèle » = pelle, « bène » = benne). Ne renvoie que les équipements cités.",
+                     f"Chantier : {chantier or 'inconnu'}.\nParc :\n{_parc_txt(parc)}\n\nDéjà saisi aujourd'hui :\n"
+                     f"{json.dumps(deja, ensure_ascii=False, default=str)}\n\nTexte du gestionnaire :\n{phrase}",
+                     _OUTIL_POINTAGE, rapide=True, max_tokens=6000)
+
+
+def rapport_journalier(donnees: dict, notes: str = "") -> str:
+    """Compte rendu journalier rédigé à partir des données saisies (et des notes / de la dictée du gestionnaire)."""
+    return texte(CONTEXTE_PWC + " Tu rédiges le compte rendu journalier du gestionnaire logistique, en français "
+                 "professionnel, sobre et factuel, pour la Direction. Utilise UNIQUEMENT les chiffres fournis (ne "
+                 "calcule pas d'autres totaux, n'invente rien). Structure en sections avec des titres courts : "
+                 "1. Synthèse de la journée (3 à 5 phrases) ; 2. Activités par chantier ; 3. Équipements mobilisés "
+                 "et disponibilité (pannes, garage, mises à disposition) ; 4. Consommation de carburant et anomalies "
+                 "(écarts, compteurs incohérents) ; 5. Difficultés rencontrées ; 6. Indicateurs clés ; 7. Points "
+                 "d'attention pour demain. Intègre et reformule les notes du gestionnaire. Pas de tableau, pas de "
+                 "markdown gras : titres de section sur une ligne commençant par leur numéro.",
+                 f"Données du jour (JSON) :\n{json.dumps(donnees, ensure_ascii=False, default=str)[:90000]}\n\n"
+                 f"Notes / dictée du gestionnaire :\n{notes or '(aucune)'}", max_tokens=4000)
 
 
 # =========================================================================== 3. catalogage

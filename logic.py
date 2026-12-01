@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from functools import lru_cache
 from datetime import date, datetime
 
 import pandas as pd
@@ -29,8 +30,19 @@ def to_date(v):
     if isinstance(v, date):
         return v
     if isinstance(v, (int, float)):  # numéro de série Google Sheets / Excel
-        return (pd.Timestamp("1899-12-30") + pd.Timedelta(days=float(v))).date()
-    s = str(v).strip()
+        return _date_serie(float(v))
+    return _date_texte(str(v))
+
+
+@lru_cache(maxsize=50_000)
+def _date_serie(x: float):
+    return (pd.Timestamp("1899-12-30") + pd.Timedelta(days=x)).date()
+
+
+@lru_cache(maxsize=50_000)
+def _date_texte(v: str):
+    """Même conversion que to_date, gardée en mémoire : les mêmes dates reviennent à chaque affichage."""
+    s = v.strip()
     for fmt in ("%Y-%m-%d", "%Y-%m-%dT%H:%M:%S", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S"):
         try:
             return datetime.strptime(s[:19] if "T" in s or " " in s else s, fmt).date()

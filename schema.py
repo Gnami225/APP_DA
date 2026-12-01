@@ -22,7 +22,11 @@ TABLES = {
                   "Email validateur", "Actif"],
     "SERVICES": ["Code Service", "Libellé", "Responsable", "Email responsable"],
     "UTILISATEURS": ["Email", "Nom", "Rôle", "Chantier", "Service", "Actif", "PIN", "Poste", "Civilité"],
-    "PARC": ["Code_Parc", "Désignation engin", "Type", "Marque / Modèle", "Chantier"],
+    "PARC": ["Code_Parc", "Désignation engin", "Type", "Marque / Modèle", "Chantier",
+             # module Logistique
+             "Catégorie", "Famille", "Immatriculation", "N° série", "Unité compteur", "Puissance (kW)",
+             "Conso théorique", "Unité conso", "Source conso", "Tarif interne (F)", "Unité tarif",
+             "Coût fixe / jour (F)", "Conducteur habituel", "Actif", "Observations"],
     "ARTICLES": ["Code Article", "Désignation", "Référence", "Famille", "Colisage", "Sous-famille"],
     # ---- volet Achats
     "PARAMETRES": ["Paramètre", "Valeur"],
@@ -75,6 +79,20 @@ TABLES = {
                    "Référence", "Unité", "Quantité", "Fournisseur", "Prix unitaire HT", "Montant HT",
                    "Retenu", "Date TCP", "N° DA", "Chantier", "Marque", "Conformité", "Qualité",
                    "Libellé devis", "Recommandé"],
+    # ---- module Logistique (onglets lus à la demande : voir TABLES_A_LA_DEMANDE)
+    "LOG_CATEGORIES": ["Catégorie", "Famille", "Unité compteur", "Facteur de charge", "Puissance type (kW)",
+                       "Conso théorique", "Unité conso", "Source conso", "Unité tarif", "Tarif de base (F)",
+                       "Coût fixe / jour (F)", "Actif"],
+    "LOG_JOURNAL": ["ID_Activite", "Date", "Chantier", "Code_Parc", "Catégorie", "Conducteur", "Statut jour",
+                    "Activité", "Compteur début", "Compteur fin", "Unité compteur", "Utilisation", "Heures de marche",
+                    "Voyages", "Charge transportée", "Carburant servi (L)", "Conso théorique (L)",
+                    "Coût carburant théorique (F)", "Unité tarif", "Quantité facturable", "Tarif (F)",
+                    "Montant facturable (F)", "Chantier imputé", "Statut facturation", "N° état", "Difficultés",
+                    "Observations", "Alertes", "Source", "Saisi par", "Créé le", "Modifié le"],
+    "LOG_ETATS": ["N° état", "Date état", "Chantier imputé", "Période du", "Période au", "Nb prestations",
+                  "Montant (F)", "Établi par", "Statut", "Observations", "Créé le"],
+    "LOG_RAPPORTS": ["ID_Rapport", "Date", "Chantiers", "Compte rendu", "Notes du gestionnaire", "Données",
+                     "Établi par", "Créé le", "ID Drive"],
 }
 
 PRIORITES = ["Normale", "Urgente", "Critique"]
@@ -88,7 +106,7 @@ DA_EN_ATTENTE = ["Émise", "Validée Resp. service"]
 ANCIENS_STATUTS = {"Soumise": "Émise", "Validée": "Validée DG"}  # DA créées avant le circuit à deux niveaux
 STATUTS_LIGNE = ["À commander", "Commandée partielle", "Commandée", "Livrée partielle", "Livrée", "Annulée"]
 ROLES_ADMIN = {"Admin"}
-ROLES = ["Demandeur", "Chef de service", "Acheteur", "Direction", "Admin", "Magasinier"]
+ROLES = ["Demandeur", "Chef de service", "Acheteur", "Direction", "Admin", "Magasinier", "Logistique", "Pointeur"]
 ROLES_VALID_DA = {"Chef de service", "Direction", "Admin"}  # onglet « Validation DA »
 ROLES_DG = {"Direction", "Admin"}                            # valident au niveau DG (et peuvent suppléer le chef)
 ROLES_ACHATS = {"Acheteur", "Admin"}          # voient l'onglet Achats (DA, TCP, BC, fournisseurs)
@@ -96,7 +114,14 @@ ROLES_VALID_BC = {"Direction", "Admin"}       # valident les bons de commande
 ROLES_BL = {"Acheteur", "Admin"}              # importent les bons de livraison
 ROLES_DA = {"Demandeur", "Chef de service", "Admin"}  # saisissent des DA (assistant IA, DA à l'oral)
 CIVILITES = ["M.", "Mme"]
-ROLES_STOCK_VUE = {"Admin", "Direction", "Acheteur"}  # consultent les stocks de tous les magasins
+ROLES_STOCK_VUE = {"Admin", "Direction", "Acheteur"}
+# module Logistique : gestionnaire logistique (tout), pointeur de chantier (saisie du jour de son chantier),
+# direction (compte rendu, tableau de bord)
+ROLES_LOG = {"Logistique", "Admin"}
+ROLES_LOG_SAISIE = ROLES_LOG | {"Pointeur"}
+ROLES_LOG_VUE = ROLES_LOG_SAISIE | {"Direction"}
+TABLES_A_LA_DEMANDE = ("LOG_JOURNAL", "LOG_ETATS", "LOG_RAPPORTS")
+ROLES_SC = {"Admin", "Direction"}  # tableau de bord supply chain  # consultent les stocks de tous les magasins
 # magasin = chantier (un magasin par chantier) ; le magasinier ne voit que le magasin de son chantier
 TYPES_MOUVEMENT = {"Entrée réception": 1, "Entrée": 1, "Entrée transfert": 1, "Stock initial": 1, "Sortie": -1,
                    "Sortie transfert": -1, "Ajustement inventaire": 0}  # 0 : signe porté par la quantité
@@ -128,6 +153,12 @@ PARAMETRES_DEFAUT = {  # valeurs initiales, modifiables dans Administration > Pa
     "Sourcing : recherches web max par article": "3",
     "Sourcing : validité des résultats (jours)": "60",
     "Sourcing : articles max par lancement": "10",
+    "Logistique : prix du gasoil (F/L)": "725",
+    "Logistique : écart carburant toléré (%)": "20",
+    "Logistique : mise à disposition facturée (%)": "0",
+    "Logistique : km max par jour": "800",
+    "Logistique : heures max par jour": "24",
+    "Préfixe état logistique": "EFL-",
     "Familles sans alerte prix": "TRANSPORT & LOGISTIQUE; FRAIS ADMIN. VÉHICULES; RÉPARATIONS & ENTRETIEN ENGINS; "
                                  "LOCATION ENGINS & MATÉRIEL",
 }

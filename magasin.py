@@ -231,9 +231,12 @@ def _mon_stock(ctx, mag):
         st.dataframe(m[["Date", "Type", "Désignation", "Référence", "Quantité", "Unité", "Code_Parc", "Bénéficiaire",
                         "Motif", "N° BC", "N° BL", "Saisi par"]].assign(Date=m["Date"].map(fmt_date)),
                      hide_index=True, width="stretch")
-    buf = io.BytesIO()
-    t.drop(columns=["cle"]).to_excel(buf, index=False, sheet_name="STOCK")
-    st.download_button("Exporter le stock (Excel)", buf.getvalue(), file_name=f"stock_{mag}_{date.today()}.xlsx",
+    def _xls(t=t) -> bytes:  # fabriqué seulement au clic
+        buf = io.BytesIO()
+        t.drop(columns=["cle"]).to_excel(buf, index=False, sheet_name="STOCK")
+        return buf.getvalue()
+
+    st.download_button("Exporter le stock (Excel)", _xls, file_name=f"stock_{mag}_{date.today()}.xlsx",
                        key=f"mag-xls-{mag}")
 
 

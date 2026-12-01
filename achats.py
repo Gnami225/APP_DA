@@ -1652,7 +1652,7 @@ def _chantiers(ctx):
     """Liste des chantiers proposés dans les DA, BC, filtres et profils. Rien n'est supprimé : on désactive."""
     st.markdown("##### Chantiers")
     store = ctx.get_store()
-    ch = store.read("CHANTIERS").copy()
+    ch = ctx.load("CHANTIERS").copy()  # données en mémoire (relues après chaque enregistrement)
     for c in ("Code Chantier", "Nom Chantier", "Localisation", "Chef de chantier", "Email validateur"):
         ch[c] = ch[c].map(as_text)
     ch["Actif"] = ch["Actif"].map(lambda v: as_text(v) == "" or as_text(v).upper() in ("TRUE", "VRAI", "1", "OUI"))
@@ -1935,11 +1935,14 @@ def onglet_archivage(ctx):
     st.dataframe(pd.DataFrame({"Onglet": list(parts), "Lignes archivées": [len(x) for x in parts.values()],
                                "Lignes conservées": [len(x) for x in restes.values()]}),
                  hide_index=True, width="stretch")
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
-        for t, df in parts.items():
-            df.to_excel(xw, sheet_name=t[:31], index=False)
-    st.download_button(f"1. Télécharger l'archive {an} (Excel)", buf.getvalue(), file_name=f"Archive_DA_Achats_{an}.xlsx",
+    def _archive() -> bytes:  # fabriqué seulement au clic
+        buf = io.BytesIO()
+        with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+            for t, df in parts.items():
+                df.to_excel(xw, sheet_name=t[:31], index=False)
+        return buf.getvalue()
+
+    st.download_button(f"1. Télécharger l'archive {an} (Excel)", _archive, file_name=f"Archive_DA_Achats_{an}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary",
                        key="arch-dl")
     ok = st.checkbox(f"J'ai téléchargé et rangé l'archive {an} en lieu sûr (Drive, serveur…)", key="arch-ok")
@@ -1997,6 +2000,19 @@ def _analyses_achats(ctx):
                 .groupby("Famille", as_index=False)["Montant"].sum().rename(columns={"Montant": "Montant HT"}))
         graphs.barres(pfam, "Famille", "Montant HT", "Dépenses par famille d'articles (HT validé)", "ach-fam",
                       unite="F CFA", top=12)
+        c1, c2 = st.columns(2)
+        with c1:
+            pch = (val.assign(Chantier=val["Chantier"].map(lambda c: noms_ch.get(as_text(c), as_text(c)) or "—"))
+                   .groupby("Chantier").agg(**{"Montant HT": ("HT", "sum"), "BC": ("ID_BC", "size")}).reset_index())
+            graphs.barres(pch, "Chantier", "Montant HT", "Achats validés par chantier", "ach-ch", unite="F CFA",
+                          infos=["BC"])
+        with c2:
+            peq = blv.loc[blv["Code_Parc"].map(as_text) != ""]
+            peq = (peq.assign(Équipement=peq["Code_Parc"].map(lambda c: as_text(c).upper()))
+                   .groupby("Équipement").agg(**{"Montant HT": ("Montant", "sum"), "Lignes": ("ID_LigneBC", "size")})
+                   .reset_index())
+            graphs.barres(peq, "Équipement", "Montant HT", "Achats validés par équipement (code parc)", "ach-eq",
+                          unite="F CFA", infos=["Lignes"], couleur=graphs.SERIES[2])
 
     st.markdown("##### Prix par article (BC validés)")
     if len(blv):

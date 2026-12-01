@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import re
 from pathlib import Path
 
 from reportlab.lib import colors
@@ -533,4 +534,178 @@ def build_tcp_pdf(tcp: dict, fournisseurs: list[dict], lignes: list[dict], param
     story += [Spacer(1, 3 * mm), visas]
     pied = _pied_pwc(societe, numero)
     doc.build(story, onFirstPage=pied, onLaterPages=pied)
+    return buf.getvalue()
+
+
+# =========================================================================== module Logistique
+def _tableau_log(entetes: list[str], lignes: list[list], cw: list[float], aligne_droite: set[int] = frozenset(),
+                 gras_derniere: bool = False) -> Table:
+    data = [[_p(h, "th") for h in entetes]]
+    for r in lignes:
+        data.append([_p(v, "bc_r" if i in aligne_droite else "bc_l") for i, v in enumerate(r)])
+    t = Table(data, colWidths=cw, repeatRows=1)
+    st_ = [("GRID", (0, 0), (-1, -1), 0.5, GRID), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+           ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+           ("LINEBELOW", (0, 0), (-1, 0), 1, GRID)]
+    if gras_derniere and len(lignes):
+        st_.append(("LINEABOVE", (0, -1), (-1, -1), 1, GRID))
+    t.setStyle(TableStyle(st_))
+    return t
+
+
+def _entete_log(param: dict, titre: str, droite: str, W: float) -> Table:
+    head = Table([[_bloc_logo(param), _p(titre, "bc_t"), Paragraph(droite, _s["bc_cb"])]],
+                 colWidths=[60 * mm, W - 120 * mm, 60 * mm], rowHeights=[20 * mm])
+    head.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, GRID), ("INNERGRID", (0, 0), (-1, -1), 0.8, GRID),
+                              ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    return head
+
+
+def build_rapport_log_pdf(rapport: dict, engins: list[dict], indicateurs: dict, facturation: list[dict],
+                          alertes: list[str], param: dict, graphes: list[bytes] | None = None) -> bytes:
+    """Compte rendu journalier logistique : A4 paysage, noir sur blanc.
+    engins : lignes du jour ; indicateurs : {libellé: valeur} ; facturation : [{Chantier, Prestations, Montant}]."""
+    buf = io.BytesIO()
+    societe = as_text(param.get("Nom Société")) or "PUBLIC WORK CONTRACTOR (PWC)"
+    jour = fmt_date(rapport.get("Date"))
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=10 * mm, rightMargin=10 * mm,
+                            topMargin=11 * mm, bottomMargin=12 * mm, title=f"Compte rendu logistique {jour}",
+                            author=societe)
+    W = 277 * mm
+    els = [_entete_log(param, "COMPTE RENDU JOURNALIER — LOGISTIQUE", f"Journée du<br/>{jour}", W), Spacer(1, 3 * mm)]
+    els.append(Paragraph(f"<b>Chantiers :</b> {as_text(rapport.get('Chantiers')) or '—'} &nbsp;&nbsp;&nbsp; "
+                        f"<b>Établi par :</b> {as_text(rapport.get('Établi par'))}", _s["bc_l"]))
+    els.append(Spacer(1, 3 * mm))
+    # indicateurs : bandeau
+    if indicateurs:
+        items = list(indicateurs.items())
+        cw = [W / len(items)] * len(items)
+        t = Table([[_p(k, "th") for k, _ in items], [_p(v, "bc_cb") for _, v in items]], colWidths=cw)
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+        els += [t, Spacer(1, 4 * mm)]
+    # compte rendu rédigé
+    els.append(Paragraph("COMPTE RENDU", _s["sec"]))
+    for bloc in as_text(rapport.get("Compte rendu")).split("\n"):
+        b = bloc.strip()
+        if not b:
+            els.append(Spacer(1, 1.5 * mm))
+            continue
+        est_titre = bool(re.match(r"^\d+[.)]\s", b)) and len(b) < 90
+        txt = b.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        els.append(Paragraph(f"<b>{txt}</b>" if est_titre else txt, _s["bc_l"]))
+    # graphiques du jour (deux par ligne)
+    if graphes:
+        import graphes_export as GX
+        els += [Spacer(1, 3 * mm), Paragraph("EN GRAPHIQUES", _s["sec"])]
+        imgs = [GX.image(g, 132) for g in graphes]
+        for i in range(0, len(imgs), 2):
+            paire = imgs[i:i + 2] + ([""] if len(imgs[i:i + 2]) == 1 else [])
+            t = Table([paire], colWidths=[W / 2, W / 2])
+            t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+            els += [KeepTogether(t), Spacer(1, 2 * mm)]
+    # équipements
+    if engins:
+        els += [Spacer(1, 3 * mm), Paragraph("ÉQUIPEMENTS DU JOUR", _s["sec"])]
+        cols = ["Code", "Équipement", "Chantier", "Conducteur", "Statut", "Compteur début", "Compteur fin",
+                "Utilisation", "Conso théo. (L)", "Montant (F)", "Activité / observations"]
+        cw = [16, 40, 26, 22, 19, 19, 19, 19, 15, 19, 63]
+        rows = [[e.get("Code_Parc"), e.get("Équipement"), e.get("Chantier"), e.get("Conducteur"), e.get("Statut jour"),
+                 _qte(e.get("Compteur début")), _qte(e.get("Compteur fin")), e.get("Utilisation txt"),
+                 _qte(round(to_num(e.get("Conso théorique (L)")), 1)) if to_num(e.get("Conso théorique (L)")) else "",
+                 fmt_montant(e.get("Montant facturable (F)")) if to_num(e.get("Montant facturable (F)")) else "",
+                 " — ".join(x for x in (as_text(e.get("Activité")), as_text(e.get("Difficultés")),
+                                        as_text(e.get("Observations"))) if x)] for e in engins]
+        els.append(_tableau_log(cols, rows, [c * mm for c in cw], aligne_droite={5, 6, 7, 8, 9}))
+    if facturation:
+        els += [Spacer(1, 3 * mm), Paragraph("PRESTATIONS IMPUTÉES (FACTURATION INTERNE)", _s["sec"])]
+        rows = [[f.get("Chantier"), f.get("Prestations"), fmt_montant(f.get("Montant"))] for f in facturation]
+        els.append(_tableau_log(["Chantier imputé", "Prestations", "Montant (F)"], rows,
+                                [90 * mm, 40 * mm, 50 * mm], aligne_droite={1, 2}))
+    if alertes:
+        els += [Spacer(1, 3 * mm), Paragraph("ANOMALIES ET POINTS DE CONTRÔLE", _s["sec"])]
+        for a in alertes:
+            els.append(_p(f"• {a}", "bc_l"))
+    doc.build(els, onFirstPage=_pied_pwc(societe, f"Compte rendu logistique du {jour}"),
+              onLaterPages=_pied_pwc(societe, f"Compte rendu logistique du {jour}"))
+    return buf.getvalue()
+
+
+def build_etat_log_pdf(etat: dict, lignes: list[dict], param: dict, chantier_nom: str = "",
+                      graphes: list[bytes] | None = None) -> bytes:
+    """État de facturation interne des prestations logistiques imputées à un chantier."""
+    buf = io.BytesIO()
+    societe = as_text(param.get("Nom Société")) or "PUBLIC WORK CONTRACTOR (PWC)"
+    numero = as_text(etat.get("N° état"))
+    statut = as_text(etat.get("Statut"))
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=10 * mm, rightMargin=10 * mm,
+                            topMargin=11 * mm, bottomMargin=12 * mm, title=numero, author=societe)
+    W = 277 * mm
+    els = [_entete_log(param, "ÉTAT DE FACTURATION INTERNE — PRESTATIONS LOGISTIQUES", f"N°<br/>{numero}", W),
+           Spacer(1, 3 * mm),
+           Paragraph(f"<b>Chantier imputé :</b> {chantier_nom or as_text(etat.get('Chantier imputé'))} &nbsp;&nbsp; "
+                     f"<b>Période :</b> du {fmt_date(etat.get('Période du'))} au {fmt_date(etat.get('Période au'))} "
+                     f"&nbsp;&nbsp; <b>Établi le :</b> {fmt_date(etat.get('Date état'))} par "
+                     f"{as_text(etat.get('Établi par'))}" + (f" &nbsp;&nbsp; <b>{statut.upper()}</b>"
+                                                             if statut == "Annulé" else ""), _s["bc_l"]),
+           Spacer(1, 3 * mm)]
+    cols = ["Date", "Code", "Équipement", "Statut", "Activité", "Quantité", "Unité", "Tarif (F)", "Montant (F)"]
+    cw = [21, 18, 48, 22, 78, 18, 16, 24, 32]
+    rows, total = [], 0.0
+    for l in lignes:
+        m = to_num(l.get("Montant facturable (F)"))
+        total += m
+        rows.append([fmt_date(l.get("Date")), l.get("Code_Parc"), l.get("Équipement"), l.get("Statut jour"),
+                     l.get("Activité"), _qte(l.get("Quantité facturable")), l.get("Unité tarif"),
+                     fmt_montant(l.get("Tarif (F)")), fmt_montant(m)])
+    rows.append(["", "", "", "", f"TOTAL ({len(lignes)} prestation(s))", "", "", "", fmt_montant(total)])
+    els.append(_tableau_log(cols, rows, [c * mm for c in cw], aligne_droite={5, 7, 8}, gras_derniere=True))
+    if as_text(etat.get("Observations")):
+        els += [Spacer(1, 3 * mm), _p(f"Observations : {as_text(etat.get('Observations'))}", "bc_l")]
+    if graphes:
+        import graphes_export as GX
+        for g in graphes:
+            els += [Spacer(1, 4 * mm), KeepTogether(GX.image(g, 200))]
+    sig = Table([[_p("Le gestionnaire logistique", "bc_cb"), _p("Le chef de chantier (bon pour accord)", "bc_cb"),
+                  _p("La Direction", "bc_cb")], ["", "", ""]], colWidths=[W / 3] * 3, rowHeights=[8 * mm, 22 * mm])
+    sig.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID)]))
+    els += [Spacer(1, 5 * mm), KeepTogether(sig)]
+    doc.build(els, onFirstPage=_pied_pwc(societe, numero), onLaterPages=_pied_pwc(societe, numero))
+    return buf.getvalue()
+
+
+def build_rapport_graphique(titre: str, sous_titre: str, kpis: list[tuple[str, str]],
+                            sections: list[tuple[str, list[bytes]]], param: dict, texte: str = "") -> bytes:
+    """Rapport A4 portrait : en-tête PWC, bandeau d'indicateurs, sections de graphiques (images PNG)."""
+    import graphes_export as GX
+    buf = io.BytesIO()
+    societe = as_text(param.get("Nom Société")) or "PUBLIC WORK CONTRACTOR (PWC)"
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=12 * mm, rightMargin=12 * mm, topMargin=11 * mm,
+                            bottomMargin=12 * mm, title=titre.title(), author=societe)
+    W = 186 * mm
+    head = Table([[_bloc_logo(param), _p(titre, "bc_t")]], colWidths=[56 * mm, W - 56 * mm], rowHeights=[20 * mm])
+    head.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.8, GRID), ("INNERGRID", (0, 0), (-1, -1), 0.8, GRID),
+                              ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    els = [head, Spacer(1, 2 * mm), _p(sous_titre, "bc_l"), Spacer(1, 3 * mm)]
+    if kpis:
+        n = 4
+        lignes = []
+        for i in range(0, len(kpis), n):
+            bloc = kpis[i:i + n] + [("", "")] * (n - len(kpis[i:i + n]))
+            lignes += [[_p(k, "th") for k, _ in bloc], [_p(v, "bc_cb") for _, v in bloc]]
+        t = Table(lignes, colWidths=[W / n] * n)
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                               ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        els += [t, Spacer(1, 4 * mm)]
+    if texte:
+        for bloc in texte.split("\n"):
+            els.append(_p(bloc, "bc_l") if bloc.strip() else Spacer(1, 1.5 * mm))
+        els.append(Spacer(1, 3 * mm))
+    for titre_s, images in sections:
+        if not images:
+            continue
+        els.append(Paragraph(titre_s.upper(), _s["sec"]))
+        for png in images:
+            els += [KeepTogether(GX.image(png, 180)), Spacer(1, 4 * mm)]
+    pied = titre.capitalize()
+    doc.build(els, onFirstPage=_pied_pwc(societe, pied), onLaterPages=_pied_pwc(societe, pied))
     return buf.getvalue()

@@ -13,6 +13,7 @@ import io
 import re
 import unicodedata
 from datetime import date
+from functools import lru_cache
 
 import pandas as pd
 import streamlit as st
@@ -111,9 +112,12 @@ def onglet_a_cataloguer(ctx):
     else:
         st.info("Aucun article hors catalogue en attente.")
     if len(p):
-        buf = io.BytesIO()
-        p.to_excel(buf, index=False, sheet_name="ARTICLES_A_CATALOGUER")
-        st.download_button("Exporter la liste (Excel)", buf.getvalue(), file_name="articles_a_cataloguer.xlsx",
+        def _xls(p=p) -> bytes:  # fabriqué seulement au clic
+            buf = io.BytesIO()
+            p.to_excel(buf, index=False, sheet_name="ARTICLES_A_CATALOGUER")
+            return buf.getvalue()
+
+        st.download_button("Exporter la liste (Excel)", _xls, file_name="articles_a_cataloguer.xlsx",
                            key="cat-xls")
         traites = p.loc[p["Statut"].map(as_text) != "À analyser"]
         if len(traites):
@@ -123,15 +127,23 @@ def onglet_a_cataloguer(ctx):
                              .sort_values("Date traitement", ascending=False), hide_index=True, width="stretch")
 
 
+@lru_cache(maxsize=20_000)
+def _proche(cle: str, libelles: tuple, plats: tuple) -> str:
+    """Article du catalogue le plus ressemblant (gardé en mémoire tant que le catalogue ne change pas)."""
+    m = difflib.get_close_matches(cle, plats, n=1, cutoff=0.6)
+    return libelles[plats.index(m[0])] if m else ""
+
+
 def _table_decisions(ctx, attente: pd.DataFrame, art: pd.DataFrame):
     libelles = [f"{as_text(c)} · {as_text(d)}" + (f" · {as_text(r)}" if as_text(r) else "")
                 for c, d, r in zip(art["Code Article"], art["Désignation"], art["Référence"])]
     plats = [_plat(x.split(" · ", 1)[1]) if " · " in x else "" for x in libelles]
     familles = sorted(set(art["Famille"].map(as_text)) - {""})
 
+    t_lib, t_plats = tuple(libelles), tuple(plats)
+
     def proche(des, ref):
-        m = difflib.get_close_matches(_plat(f"{des} · {ref}" if ref else des), plats, n=1, cutoff=0.6)
-        return libelles[plats.index(m[0])] if m else ""
+        return _proche(_plat(f"{des} · {ref}" if ref else des), t_lib, t_plats)
 
     g = (attente.assign(Désignation=attente["Désignation"].map(_norm), Référence=attente["Référence"].map(_norm))
          .groupby(["Désignation", "Référence"], sort=False)

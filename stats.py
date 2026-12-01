@@ -34,7 +34,7 @@ def _lignes(ctx) -> pd.DataFrame:
         "chantier": h["Chantier"].map(as_text), "code": h["Code Article"].map(as_text),
         "des": h["Désignation"].map(as_text), "ref": h["Référence"].map(as_text), "unite": h["Unité"].map(as_text),
         "q": h["Quantité"].map(to_num), "pu": h["PU net HT"].map(to_num), "statut": "Validé",
-        "source": "Historique importé"})
+        "source": "Historique importé", "parc": ""})
     a["montant"] = a["q"] * a["pu"]
     bc, bl = ctx.load("BC"), ctx.load("BC_LIGNES")
     st_bc = dict(zip(bc["ID_BC"].map(as_text), bc["Statut"].map(as_text)))
@@ -55,7 +55,7 @@ def _lignes(ctx) -> pd.DataFrame:
                for p, r, i in zip(bl["Prix unitaire HT"], bl["Remise %"], bl["ID_BC"])],
         "montant": [to_num(m) * f_rg.get(as_text(i), 1) for m, i in zip(bl["Montant HT"], bl["ID_BC"])],
         "statut": bl["ID_BC"].map(lambda i: st_bc.get(as_text(i), "")),
-        "source": "Application"})
+        "source": "Application", "parc": bl["Code_Parc"].map(lambda c: as_text(c).upper())})
     import stats_stock
     rep = stats_stock.ids_reprise(ctx)
     if rep:
@@ -399,6 +399,32 @@ def _vue_ensemble(df: pd.DataFrame):
         t = df.groupby("famille", as_index=False)["montant"].sum().rename(columns={"famille": "Famille",
                                                                                     "montant": "Dépense HT"})
         graphs.barres(t, "Famille", "Dépense HT", "Dépense par famille", "sta-fam", unite="F CFA", top=12)
+    graphs.lignes(df.loc[df["chantier"].isin(df.groupby("chantier")["montant"].sum().nlargest(7).index)]
+                  .groupby(["mois", "chantier"], as_index=False)["montant"].sum()
+                  .rename(columns={"mois": "Mois", "chantier": "Chantier", "montant": "Dépense HT"}),
+                  "Mois", "Chantier", "Dépense HT", "Évolution de la dépense des 7 premiers chantiers", "sta-ch-evo",
+                  unite="F CFA")
+    eq = df.loc[df["parc"].fillna("") != ""] if "parc" in df else df.iloc[0:0]
+    c1, c2 = st.columns(2)
+    with c1:
+        if len(eq):
+            t = eq.groupby("parc", as_index=False).agg(**{"Dépense HT": ("montant", "sum"),
+                                                          "BC": ("bc", "nunique")})
+            graphs.barres(t.rename(columns={"parc": "Équipement"}), "Équipement", "Dépense HT",
+                          "Dépense par équipement (code parc des BC)", "sta-eq", unite="F CFA", infos=["BC"],
+                          aide="Lignes de BC saisies avec le code parc de l'engin ou du camion.")
+        else:
+            st.caption("Aucune ligne de BC avec un code parc sur la période.")
+    with c2:
+        top_ch = df.groupby("chantier")["montant"].sum().nlargest(6).index
+        hm = df.loc[df["chantier"].isin(top_ch)]
+        top_f = hm.groupby("famille")["montant"].sum().nlargest(6).index
+        hm = hm.loc[hm["famille"].isin(top_f)].groupby(["chantier", "famille"], as_index=False)["montant"].sum()
+        if len(hm):
+            hm["part"] = hm["montant"] / hm.groupby("chantier")["montant"].transform("sum")
+            hm["txt"] = hm["montant"].map(lambda v: fmt_montant(v / 1e6, 1) + " M")
+            graphs.carte_chaleur(hm, "chantier", "famille", "part", "txt", "Chantiers × familles (M F CFA)",
+                                 "sta-chfam", fmt=".0%")
     graphs.histogramme(np.log10(bcs["montant"].clip(lower=1)), "Distribution des montants de BC (échelle log10)",
                        "sta-hbc", unite="log10(montant HT) — 4 = 10 000 F, 5 = 100 000 F, 6 = 1 M F", pas=0.25,
                        repere=float(np.log10(bcs["montant"].median())), repere_txt="médiane")

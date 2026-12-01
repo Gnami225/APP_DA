@@ -245,7 +245,23 @@ class ExcelStore:
         return _frame(body, header, table)
 
     def read_all(self, tables=None) -> dict[str, pd.DataFrame]:
-        return {t: self.read(t) for t in (tables or TABLES) if t in TABLES}
+        """Plusieurs onglets en une seule ouverture du fichier."""
+        from openpyxl import load_workbook
+
+        tables = [t for t in (tables or TABLES) if t in TABLES]
+        with self._lock:
+            wb = load_workbook(self.path, read_only=True, data_only=True)
+            brut = {t: [list(r) for r in wb[t].iter_rows(values_only=True)] if t in wb.sheetnames else []
+                    for t in tables}
+            wb.close()
+        out = {}
+        for t, rows in brut.items():
+            if not rows:
+                out[t] = _frame([], TABLES[t], t)
+                continue
+            header = [str(h) for h in rows[0]]
+            out[t] = _frame([[("" if v is None else v) for v in r] for r in rows[1:]], header, t)
+        return out
 
     def append(self, table: str, rows: list[dict]):
         from openpyxl import load_workbook
@@ -275,8 +291,30 @@ class ExcelStore:
             raise KeyError(f"{key} introuvable dans {table}")
 
     def update_many(self, table: str, key_col: str, changes: dict[str, dict]):
-        for key, values in changes.items():
-            self.update(table, key_col, key, values)
+        """Plusieurs lignes : le fichier est ouvert et enregistré une seule fois."""
+        if not changes:
+            return
+        from openpyxl import load_workbook
+
+        with self._lock:
+            wb = load_workbook(self.path)
+            ws = wb[table]
+            header = [c.value for c in ws[1]]
+            kidx = header.index(key_col) + 1
+            lignes = {}
+            for row in range(2, ws.max_row + 1):
+                lignes.setdefault(str(ws.cell(row, kidx).value), row)  # première ligne de chaque clé
+            manquante = None
+            for key, values in changes.items():
+                row = lignes.get(str(key))
+                if row is None:
+                    manquante = key
+                    break
+                for col, val in values.items():
+                    ws.cell(row, header.index(col) + 1, _clean(val))
+            wb.save(self.path)
+            if manquante is not None:
+                raise KeyError(f"{manquante} introuvable dans {table}")
 
     def rewrite(self, table: str, df: pd.DataFrame):
         from openpyxl import load_workbook
