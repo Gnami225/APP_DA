@@ -2044,7 +2044,7 @@ def _analyses_achats(ctx):
               if dv.get(as_text(r["ID_DA"])) and to_date(r["Date BC"])]
     tc = tcp.loc[tcp["Statut"].map(as_text) != "Abandonné"]
     c1, c2, c3 = st.columns(3)
-    c1.metric("Délai moyen DA validée → BC", f"{sum(delais) / len(delais):.1f} j" if delais else "–")
+    c1.metric("Délai moyen DA validée → BC", f"{sum(delais) / len(delais):.1f} j".replace(".", ",") if delais else "–")
     c2.metric("BC issus d'un TCP", f"{(val['ID_TCP'].map(as_text) != '').mean():.0%}" if len(val) else "–")
     ecart = (tc["Montant retenu HT"].map(to_num) - tc["Montant moins-disant HT"].map(to_num)).sum() if len(tc) else 0
     c3.metric("Surcoût des choix vs meilleur prix par article (TCP)", f"{fmt_montant(ecart)} F",
@@ -2062,7 +2062,7 @@ def _analyses_achats(ctx):
         tot = sb["HT commandé"].sum()
         l1, l2, l3, l4 = st.columns(4)
         l1.metric("Taux de service (HT)", f"{sb['HT livré'].sum() / tot:.0%}" if tot else "–")
-        l2.metric("Délai moyen BC → livraison", f"{dl.mean():.1f} j" if len(dl) else "–")
+        l2.metric("Délai moyen BC → livraison", f"{dl.mean():.1f} j".replace(".", ",") if len(dl) else "–")
         l3.metric("Reliquat HT", f"{fmt_montant(sb['Reliquat HT'].sum())} F")
         l4.metric("BC non livrés > 15 j", int(((sb["Livraison"] != "Livré") & (sb["Âge (j)"].fillna(0) > 15)).sum()))
         pf = sb.groupby("Fournisseur").agg(BC=("_id", "size"), Commandé=("HT commandé", "sum"), Livré=("HT livré", "sum"),

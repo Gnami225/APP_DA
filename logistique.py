@@ -132,6 +132,10 @@ def _dernier_compteur(j: pd.DataFrame, avant: date) -> dict:
     return {c: (v, d.date()) for c, v, d in zip(x["Code_Parc"], x["Compteur fin"], x["d"])}
 
 
+def _g(x) -> str:
+    return f"{x:g}".replace(".", ",")
+
+
 def calculer(l: dict, eq: dict, p: dict, dernier: tuple | None = None) -> dict:
     """Calcule utilisation, consommation théorique, quantité et montant facturables, alertes d'une ligne."""
     unite = as_text(eq.get("Unité")) or "h"
@@ -141,20 +145,20 @@ def calculer(l: dict, eq: dict, p: dict, dernier: tuple | None = None) -> dict:
     util = None
     if deb is not None and fin is not None:
         if fin < deb:
-            erreurs.append(f"compteur de fin ({fin:g}) inférieur au début ({deb:g})")
+            erreurs.append(f"compteur de fin ({_g(fin)}) inférieur au début ({_g(deb)})")
         else:
             util = fin - deb
     if util is None and unite == "h" and hm is not None:
         util = hm
     if dernier and deb is not None and abs(deb - dernier[0]) > 1e-6:
-        alertes.append(f"compteur de début {deb:g} ≠ dernière fin {dernier[0]:g} du {dernier[1]:%d/%m}")
+        alertes.append(f"compteur de début {_g(deb)} ≠ dernière fin {_g(dernier[0])} du {dernier[1]:%d/%m}")
     lim = p["km_max"] if unite == "km" else p["h_max"]
     if util is not None and unite in ("h", "km") and util > lim:
-        alertes.append(f"utilisation anormale : {util:g} {unite} sur la journée (maximum {lim:g})")
+        alertes.append(f"utilisation anormale : {_g(util)} {unite} sur la journée (maximum {_g(lim)})")
     if statut == ACTIF and util is None and unite in ("h", "km"):
         alertes.append("en activité sans compteur ni heures")
     if statut in INDISPO and util:
-        alertes.append(f"{statut.lower()} mais compteur en hausse de {util:g} {unite}")
+        alertes.append(f"{statut.lower()} mais compteur en hausse de {_g(util)} {unite}")
     conso = 0.0
     if util and unite == "h":
         conso = util * to_num(eq.get("Conso eff"))
@@ -286,12 +290,52 @@ def _appliquer_ia(df: pd.DataFrame, res: dict, eqs: dict, ch: str) -> tuple[pd.D
     return df, inconnus
 
 
+AUTO = ["Heures / km", "Carburant théo. (L)", "Qté facturable", "Montant (F)", "Contrôle"]
+EDITABLES = ["Statut jour", "Conducteur", "Activité", "Compteur début", "Compteur fin", "Heures camion",
+             "Voyages", "Carburant servi (L)", "Chantier imputé", "Difficultés", "Observations", "Charge transportée"]
+
+
+def _recalculer(df: pd.DataFrame, eqs: dict, p: dict, dernier: dict) -> pd.DataFrame:
+    """Colonnes automatiques : heures ou km (fin − début), carburant théorique, quantité et montant facturables,
+    contrôle. Un engin dont on saisit le compteur de fin passe « En activité » si son statut est vide."""
+    df = df.copy()
+    for i, l in df.iterrows():
+        if not as_text(l["Statut jour"]) and pd.notna(l["Compteur fin"]):
+            df.at[i, "Statut jour"] = ACTIF
+            l = df.loc[i]
+        if not as_text(l["Statut jour"]):
+            for c in AUTO:
+                df.at[i, c] = None if c != "Contrôle" else ""
+            continue
+        eq = eqs.get(l["Code_Parc"], {})
+        r = calculer({**l.to_dict(), "Heures de marche": l["Heures camion"], "Quantité facturable": None}, eq, p,
+                     dernier.get(l["Code_Parc"]))
+        df.at[i, "Heures / km"] = None if r["Utilisation"] is None else round(r["Utilisation"], 1)
+        df.at[i, "Carburant théo. (L)"] = r["Conso théorique (L)"] or None
+        df.at[i, "Qté facturable"] = r["Quantité facturable"] or None
+        df.at[i, "Montant (F)"] = r["Montant facturable (F)"] or None
+        msgs = r["_erreurs"] + ([r["Alertes"]] if r["Alertes"] else [])
+        df.at[i, "Contrôle"] = ("⛔ " if r["_erreurs"] else "⚠️ ") + " ; ".join(msgs) if msgs else "✅"
+    for c in ("Compteur début", "Compteur fin", "Heures camion", "Voyages", "Carburant servi (L)", "Heures / km",
+              "Carburant théo. (L)", "Qté facturable", "Montant (F)"):
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    for c in ("Statut jour", "Conducteur", "Activité", "Chantier imputé", "Difficultés", "Observations",
+              "Charge transportée", "Contrôle"):
+        df[c] = df[c].map(as_text)
+    return df
+
+
 def _vue_saisie(ctx):
     role = ctx.user.get("Rôle")
     chs = _chantiers(ctx)
     p = params(ctx)
     pc = parc(ctx)
+    # seuls les équipements du parc logistique (avec une catégorie) : les anciens codes sans catégorie sont écartés
+    pc = pc.loc[pc["Catégorie"].map(as_text) != ""] if len(pc) else pc
     eqs = {r["Code_Parc"]: r for r in pc.to_dict("records")}
+    st.markdown('<div class="pwc-etapes"><b>1.</b> Journée et chantier &nbsp;→&nbsp; <b>2.</b> Une ligne par engin '
+                '(statut, compteur de fin, activité) &nbsp;→&nbsp; <b>3.</b> Enregistrer. Les colonnes grisées se '
+                'calculent seules.</div>', unsafe_allow_html=True)
     c1, c2 = st.columns([1, 2])
     jour = c1.date_input("Journée", value=date.today(), max_value=date.today(), format="DD/MM/YYYY", key="log-jour")
     if role == "Pointeur":
@@ -304,81 +348,134 @@ def _vue_saisie(ctx):
         ch = c2.selectbox("Chantier", list(chs), format_func=lambda c: chs.get(c, c), key="log-ch",
                           index=None, placeholder="Choisir le chantier")
         if not ch:
-            st.caption("Choisissez le chantier : les engins qui y sont affectés s'affichent, avec le compteur de la "
-                       "veille déjà reporté.")
+            st.info("Choisissez le chantier : ses engins s'affichent avec le compteur de la veille déjà reporté.")
             return
     k = f"{jour:%Y%m%d}-{ch}"
-    v = st.session_state.get("log-v", 0)
-    autres = sorted(c for c, e in eqs.items() if e["actif"] and as_text(e.get("Chantier")) != ch)
-    extra = st.multiselect("Ajouter des engins venus d'un autre chantier", autres, key=f"log-extra-{k}",
-                           format_func=lambda c: f"{c} · {eqs[c]['Équipement']}",
-                           placeholder="Choisir des engins (facultatif)")
-    base = _base_saisie(ctx, jour, ch, extra)
-    if st.session_state.get(f"log-ia-{k}"):
-        base, inconnus = _appliquer_ia(base, st.session_state[f"log-ia-{k}"], eqs, ch)
-        if inconnus:
-            st.warning("Non reconnus dans le parc (à ajouter ou corriger à la main) : " + ", ".join(inconnus))
-    if ia.disponible():
-        _saisie_ia(ctx, k, ch, pc, base)
-    if not len(base):
-        st.info("Aucun engin affecté à ce chantier : affectez-les dans ⚙️ Parc & tarifs, ou ajoutez-les ci-dessus.")
-        return
-    st.caption("Une ligne par équipement. Laissez le statut vide pour un engin non concerné (il n'est pas "
-               "enregistré). Le compteur de début reprend la fin de la veille ; « Quantité facturable » vide = calcul "
-               "automatique selon le tarif.")
-    ed = st.data_editor(
-        base, hide_index=True, width="stretch", num_rows="fixed", key=f"log-ed-{k}-{v}",
-        disabled=["Code_Parc", "Équipement", "Unité"],
-        column_config={
-            "ID_Activite": None,
-            "Code_Parc": st.column_config.TextColumn("Code", width="small", pinned=True),
-            "Équipement": st.column_config.TextColumn(width="medium"),
-            "Unité": st.column_config.TextColumn(width="small"),
-            "Statut jour": st.column_config.SelectboxColumn(options=STATUTS, width="small"),
-            "Compteur début": st.column_config.NumberColumn(format="%g"),
-            "Compteur fin": st.column_config.NumberColumn(format="%g"),
-            "Heures de marche": st.column_config.NumberColumn(format="%g", help="Pour un camion : heures de "
-                                                                                "travail (facturation à l'heure)"),
-            "Carburant servi (L)": st.column_config.NumberColumn(format="%g", help="Seulement si servi hors magasin "
-                                                                                     "(station) : les sorties du "
-                                                                                     "magasin sont déjà comptées"),
-            "Chantier imputé": st.column_config.SelectboxColumn(options=list(chs), help="Chantier à qui la "
-                                                                                        "prestation est facturée"),
-            "Quantité facturable": st.column_config.NumberColumn(format="%g")})
-    remplies = ed.loc[(ed["Statut jour"].map(as_text) != "") | ed["Compteur fin"].notna()
-                      | ed["ID_Activite"].map(as_text).ne("")]
+    cle_etat, cle_v = f"logs-{k}", f"logs-v-{k}"
     j = journal(ctx)
     dernier = _dernier_compteur(j, jour)
+    if cle_etat not in st.session_state:
+        base = _base_saisie(ctx, jour, ch, st.session_state.get(f"log-extra-{k}", []))
+        base = base.loc[base["Code_Parc"].isin(eqs)].reset_index(drop=True)
+        base = base.rename(columns={"Heures de marche": "Heures camion"}).drop(columns=["Quantité facturable"])
+        for c in AUTO:
+            base[c] = None
+        st.session_state[cle_etat] = _recalculer(base, eqs, p, dernier)
+    if st.session_state.get(f"log-ia-{k}"):  # propositions de l'IA fusionnées une seule fois
+        df, inconnus = _appliquer_ia(st.session_state[cle_etat].rename(columns={"Heures camion": "Heures de marche"}),
+                                     st.session_state.pop(f"log-ia-{k}"), eqs, ch)
+        st.session_state[cle_etat] = _recalculer(df.rename(columns={"Heures de marche": "Heures camion"}), eqs, p,
+                                                 dernier)
+        st.session_state[f"log-inconnus-{k}"] = inconnus
+    if st.session_state.get(f"log-inconnus-{k}"):
+        st.warning("Non reconnus dans le parc (à ajouter ou corriger à la main) : "
+                   + ", ".join(st.session_state[f"log-inconnus-{k}"]))
+    df = st.session_state[cle_etat]
+
+    # engin venu d'un autre chantier
+    with st.expander("➕ Un engin d'un autre chantier a travaillé ici aujourd'hui ?"):
+        autres = sorted(c for c, e in eqs.items() if e["actif"] and c not in set(df["Code_Parc"]))
+        a1, a2 = st.columns([4, 1])
+        choix = a1.selectbox("Engin", autres, index=None, key=f"log-add-{k}", label_visibility="collapsed",
+                             format_func=lambda c: f"{c} · {eqs[c]['Équipement']} "
+                                                   f"({chs.get(as_text(eqs[c].get('Chantier')), 'non affecté')})",
+                             placeholder="Rechercher par code, type ou immatriculation")
+        if a2.button("Ajouter", key=f"log-add-go-{k}", disabled=not choix, width="stretch"):
+            eq = eqs[choix]
+            ligne = {c: None for c in df.columns}
+            ligne.update({"ID_Activite": "", "Code_Parc": choix, "Équipement": eq["Équipement"], "Unité": eq["Unité"],
+                          "Statut jour": "", "Conducteur": as_text(eq.get("Conducteur habituel")),
+                          "Compteur début": dernier.get(choix, (None,))[0], "Chantier imputé": ch, "Contrôle": ""})
+            for c in ("Activité", "Charge transportée", "Difficultés", "Observations"):
+                ligne[c] = ""
+            st.session_state[cle_etat] = pd.concat([df, pd.DataFrame([ligne])], ignore_index=True)
+            st.session_state[cle_v] = st.session_state.get(cle_v, 0) + 1
+            st.rerun()
+    if ia.disponible():
+        _saisie_ia(ctx, k, ch, pc, df)
+    if not len(df):
+        st.info("Aucun engin affecté à ce chantier : affectez-les dans ⚙️ Parc & tarifs, ou ajoutez-en un ci-dessus.")
+        return
+
+    v = st.session_state.get(cle_v, 0)
+    cle_ed = f"log-ed-{k}-{v}"
+
+    def _maj():  # applique la saisie, recalcule les colonnes automatiques, redessine le tableau
+        ed = st.session_state.get(cle_ed) or {}
+        d2 = st.session_state[cle_etat].copy()
+        for i, chg in (ed.get("edited_rows") or {}).items():
+            for c, val in chg.items():
+                if c in EDITABLES:
+                    d2.at[int(i), c] = val
+        st.session_state[cle_etat] = _recalculer(d2, eqs, p, dernier)
+        st.session_state[cle_v] = v + 1
+
+    # l'essentiel à gauche, les colonnes occasionnelles à droite
+    colonnes = ["Code_Parc", "Équipement", "Statut jour", "Compteur début", "Compteur fin", "Heures / km",
+                "Activité", "Conducteur", "Chantier imputé", "Qté facturable", "Montant (F)", "Carburant théo. (L)",
+                "Contrôle", "Difficultés", "Observations", "Voyages", "Carburant servi (L)", "Heures camion",
+                "Charge transportée"]
+    st.data_editor(
+        df[colonnes], hide_index=True, width="stretch", num_rows="fixed", key=cle_ed, on_change=_maj,
+        disabled=["Code_Parc", "Équipement"] + AUTO,
+        height=min(38 + 35 * len(df), 620),
+        column_config={
+            "Code_Parc": st.column_config.TextColumn("Code", width="small", pinned=True),
+            "Équipement": st.column_config.TextColumn(width="medium"),
+            "Statut jour": st.column_config.SelectboxColumn("Statut", options=STATUTS, width="small"),
+            "Compteur début": st.column_config.NumberColumn("Compteur début", format="%g"),
+            "Compteur fin": st.column_config.NumberColumn("Compteur fin", format="%g"),
+            "Heures / km": st.column_config.NumberColumn("Heures / km ⚙", format="%.1f",
+                                                         help="Automatique : compteur de fin − compteur de début "
+                                                              "(heures pour un engin, km pour un camion)"),
+            "Activité": st.column_config.TextColumn(width="medium"),
+            "Carburant servi (L)": st.column_config.NumberColumn("Gasoil servi hors magasin (L)", format="%g",
+                                                                 help="Seulement s'il a été servi en station : les "
+                                                                      "sorties du magasin sont déjà comptées"),
+            "Chantier imputé": st.column_config.SelectboxColumn("Chantier facturé", options=list(chs),
+                                                                format_func=lambda c: chs.get(c, c),
+                                                                help="Chantier à qui la prestation est imputée"),
+            "Qté facturable": st.column_config.NumberColumn("Qté facturable ⚙", format="%g",
+                                                            help="Automatique selon le tarif : heures, jour, km ou "
+                                                                 "voyages"),
+            "Montant (F)": st.column_config.NumberColumn("Montant ⚙ (F)", format="%.0f"),
+            "Carburant théo. (L)": st.column_config.NumberColumn("Gasoil théorique ⚙ (L)", format="%.1f"),
+            "Contrôle": st.column_config.TextColumn("Contrôle ⚙", width="medium"),
+            "Heures camion": st.column_config.NumberColumn("Heures (camion facturé à l'heure)", format="%g"),
+            "Voyages": st.column_config.NumberColumn(format="%g")})
+    st.caption("⚙ = calculé automatiquement après chaque saisie. Statut vide = engin non concerné (non enregistré) ; "
+               "saisir un compteur de fin met l'engin « En activité ».")
+
+    remplies = df.loc[(df["Statut jour"].map(as_text) != "") | df["ID_Activite"].map(as_text).ne("")]
     calc, erreurs = [], []
     for l in remplies.to_dict("records"):
         eq = eqs.get(l["Code_Parc"], {})
-        r = calculer(l, eq, p, dernier.get(l["Code_Parc"]))
+        r = calculer({**l, "Heures de marche": l.get("Heures camion"), "Quantité facturable": None}, eq, p,
+                     dernier.get(l["Code_Parc"]))
         if not as_text(l.get("Statut jour")):
             r["_erreurs"].append("statut du jour manquant")
         erreurs += [f"{l['Code_Parc']} : {e}" for e in r["_erreurs"]]
+        if as_text(eq.get("Unité")) == "h" and r["Utilisation"] is not None:
+            l["Heures de marche"] = r["Utilisation"]  # heures d'un engin = différence des compteurs
+        else:
+            l["Heures de marche"] = l.get("Heures camion")
         calc.append({**l, **{x: y for x, y in r.items() if x != "_erreurs"}})
     if calc:
         a = pd.DataFrame(calc)
-        k1, k2, k3, k4 = st.columns(4)
-        k1.metric("Équipements saisis", len(a))
-        k2.metric("En activité", int((a["Statut jour"] == ACTIF).sum()))
-        k3.metric("Carburant théorique", f"{a['Conso théorique (L)'].sum():,.0f} L".replace(",", " "))
-        k4.metric("Montant imputé", f"{fmt_montant(a['Montant facturable (F)'].sum())} F")
-        alertes = a.loc[a["Alertes"] != "", ["Code_Parc", "Alertes"]]
-        if len(alertes):
-            with st.expander(f"⚠️ {len(alertes)} point(s) à vérifier", expanded=True):
-                for c, t in zip(alertes["Code_Parc"], alertes["Alertes"]):
-                    st.markdown(f"- **{c}** : {t}")
+        graphs.kpis([{"label": "Équipements saisis", "valeur": str(len(a))},
+                     {"label": "En activité", "valeur": str(int((a["Statut jour"] == ACTIF).sum()))},
+                     {"label": "Gasoil théorique", "valeur": f"{fmt_montant(a['Conso théorique (L)'].sum())} L"},
+                     {"label": "Montant imputé", "valeur": f"{fmt_montant(a['Montant facturable (F)'].sum())} F"}])
     for e in erreurs:
         st.error(e)
     if st.button(f"💾 Enregistrer la journée ({len(calc)} équipement(s))", type="primary", disabled=not calc,
                  key=f"log-go-{k}"):
         if erreurs:
-            st.error("Corrigez les erreurs ci-dessus avant d'enregistrer.")
+            st.error("Corrigez les lignes marquées ⛔ avant d'enregistrer.")
             return
         _enregistrer_jour(ctx, jour, ch, calc, j)
-        st.session_state.pop(f"log-ia-{k}", None)
-        st.session_state["log-v"] = v + 1
+        for c in (cle_etat, cle_v, f"log-inconnus-{k}"):
+            st.session_state.pop(c, None)
         st.session_state["log-msg"] = f"Journée du {jour:%d/%m/%Y} enregistrée ({len(calc)} équipement(s))."
         st.rerun()
     if st.session_state.get("log-msg"):
@@ -451,13 +548,15 @@ def _saisie_ia(ctx, k: str, ch: str, pc: pd.DataFrame, base: pd.DataFrame):
         if res is not None:
             precedent = st.session_state.get(f"log-ia-{k}") or {"lignes": []}
             st.session_state[f"log-ia-{k}"] = {"lignes": (precedent.get("lignes") or []) + (res.get("lignes") or [])}
-            st.session_state["log-v"] = st.session_state.get("log-v", 0) + 1
+            st.session_state[f"logs-v-{k}"] = st.session_state.get(f"logs-v-{k}", 0) + 1
             if as_text(res.get("remarques")):
                 st.session_state["log-msg"] = f"Remarque de l'IA : {as_text(res['remarques'])}"
             st.rerun()
-        if st.session_state.get(f"log-ia-{k}") and st.button("Annuler les propositions de l'IA", key=f"log-iax-{k}"):
-            st.session_state.pop(f"log-ia-{k}", None)
-            st.session_state["log-v"] = st.session_state.get("log-v", 0) + 1
+        if st.button("Repartir de la saisie enregistrée (annule les modifications non enregistrées)",
+                     key=f"log-iax-{k}"):
+            for c in (f"logs-{k}", f"log-ia-{k}", f"log-inconnus-{k}"):
+                st.session_state.pop(c, None)
+            st.session_state[f"logs-v-{k}"] = st.session_state.get(f"logs-v-{k}", 0) + 1
             st.rerun()
 
 
@@ -715,7 +814,7 @@ def _vue_carburant(ctx):
     tot_t = b["Théorique"].sum()
     suivis = b.loc[b["Réel"] > 0]  # écart calculé sur les engins dont le carburant réel est connu
     t_s = suivis["Théorique"].sum()
-    k3.metric("Écart (engins suivis)", f"{(suivis['Réel'].sum() - t_s) / t_s * 100:+.1f} %" if t_s else "–",
+    k3.metric("Écart (engins suivis)", f"{(suivis['Réel'].sum() - t_s) / t_s * 100:+.1f} %".replace(".", ",") if t_s else "–",
               help=f"Sur les {len(suivis)} engin(s) dont les pleins sont saisis avec leur code parc")
     k4.metric("Engins en surconsommation", int(b["Verdict"].str.startswith("🔴").sum()))
     st.caption(f"Réel = sorties de carburant du magasin saisies avec le code de l'engin, plus les pleins saisis hors "
@@ -1143,7 +1242,49 @@ def _vue_parc(ctx):
         _importer_parc(ctx, admin)
 
 
+def _code_probable(code: str, connus: dict) -> str:
+    """Code du parc logistique qui ressemble à un ancien code (zéro en trop ou en moins, espace, tiret…)."""
+    def norm(c):
+        m = re.match(r"([A-Z]+)0*(\d+)$", re.sub(r"[^A-Z0-9]", "", c.upper()))
+        return f"{m.group(1)}{int(m.group(2))}" if m else c.upper()
+    cible = norm(code)
+    for c in connus:
+        if norm(c) == cible:
+            return c
+    import difflib
+    m = difflib.get_close_matches(code.upper(), list(connus), n=1, cutoff=0.85)
+    return m[0] if m else ""
+
+
+def _anciens_codes(ctx, admin: bool):
+    """Codes déjà présents dans l'onglet PARC avant le module (sans catégorie) : doublons probables."""
+    p = ctx.load("PARC")
+    cat = p["Catégorie"].map(as_text)
+    anciens = p.loc[(cat == "") & p["Actif"].map(_actif) & (p["Code_Parc"].map(as_text) != "")]
+    if not len(anciens):
+        return
+    connus = {as_text(c).upper(): as_text(d) for c, d, k in zip(p["Code_Parc"], p["Désignation engin"], cat) if k}
+    t = pd.DataFrame({"Ancien code": anciens["Code_Parc"].map(as_text),
+                      "Désignation": anciens["Désignation engin"].map(as_text)})
+    t["Code probable du parc"] = t["Ancien code"].map(lambda c: _code_probable(c, connus))
+    with st.expander(f"⚠️ {len(t)} ancien(s) code(s) sans catégorie (doublons probables) : à désactiver", expanded=True):
+        st.caption("Ces codes étaient dans l'onglet PARC avant l'import du parc logistique (ex. BE10001 pour BE1001). "
+                   "Ils sont écartés de la saisie du jour. Désactivez-les : ils restent dans l'historique (rien "
+                   "n'est supprimé) mais ne sont plus proposés nulle part.")
+        st.dataframe(t, hide_index=True, width="stretch")
+        if admin or ctx.user.get("Rôle") in ROLES_LOG:
+            if st.button(f"Désactiver ces {len(t)} ancien(s) code(s)", key="logp-anciens"):
+                ctx.get_store().update_many("PARC", "Code_Parc", {c: {"Actif": "FALSE",
+                                                                      "Observations": "Ancien code désactivé"
+                                                                      + (f" (doublon de {pr})" if pr else "")}
+                                                                  for c, pr in zip(t["Ancien code"],
+                                                                                   t["Code probable du parc"])})
+                ctx.refresh()
+                st.rerun()
+
+
 def _editer_parc(ctx, admin: bool):
+    _anciens_codes(ctx, admin)
     chs = _chantiers(ctx)
     cats = [as_text(c) for c in categories(ctx)["Catégorie"] if as_text(c)]
     p = ctx.load("PARC").copy()

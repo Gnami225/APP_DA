@@ -605,7 +605,7 @@ def _vue_prix(df: pd.DataFrame):
         st.dataframe(at.assign(**{"Prix unitaire": at["Prix unitaire"].map(fmt_montant),
                                   "Prix médian": at["Prix médian"].map(fmt_montant),
                                   "Écart": at["Écart"].map(lambda v: f"{v:+.0%}"),
-                                  "z robuste": at["z robuste"].map(lambda v: f"{v:.1f}")})
+                                  "z robuste": at["z robuste"].map(lambda v: f"{v:.1f}".replace(".", ","))})
                      .sort_values("z robuste"), hide_index=True, width="stretch")
 
 
@@ -643,7 +643,7 @@ def _vue_processus(ctx, df: pd.DataFrame):
     k[2].metric("Articles hors catalogue", _pct(hors), help="Part des lignes de DA saisies librement")
     k[3].metric("BC issus d'un TCP", _pct(avec_tcp))
     k = st.columns(4)
-    med = lambda s: f"{s.median():.1f} j (P90 {s.quantile(0.9):.0f} j)" if len(s) else "–"
+    med = lambda s: f"{s.median():.1f} j (P90 {s.quantile(0.9):.0f} j)".replace(".", ",") if len(s) else "–"
     k[0].metric("Visa responsable de service", med(d1))
     k[1].metric("Validation DG", med(d2))
     k[2].metric("DA validée → BC", med(d3))

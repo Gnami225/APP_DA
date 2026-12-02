@@ -380,7 +380,8 @@ def kpis(items: list[dict], par_ligne: int = 4, mois_en_cours: bool = False):
             serie = [float(x) for x in (it.get("serie") or []) if x == x]
             if mois_en_cours and len(serie) > 2:
                 serie = serie[:-1]
-            c.metric(it["label"], it["valeur"], it.get("delta"), help=it.get("aide"), border=True, height="stretch",
+            c.metric(it["label"], it["valeur"], it.get("delta"), help=it.get("aide"), border=True,
+                     height="stretch" if any(x.get("serie") for x in items[i:i + par_ligne]) else "content",
                      delta_color="inverse" if it.get("inverse") else ("off" if it.get("neutre") else "normal"),
                      chart_data=serie if len(serie) >= 2 else None, chart_type="area")
 

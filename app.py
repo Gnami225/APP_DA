@@ -60,7 +60,12 @@ div[class*="st-key-carte-"]{{border-radius:14px!important;border:1px solid #eceb
   box-shadow:0 1px 2px rgba(20,20,20,.04),0 6px 18px rgba(20,20,20,.05);padding:.35rem .6rem .2rem;
   background:var(--background-color, #fff)}}
 div[data-testid="stMetric"]{{border-radius:14px;box-shadow:0 1px 2px rgba(20,20,20,.04),0 6px 18px rgba(20,20,20,.05);
-  border-left:4px solid {ORANGE}!important}}
+  border:1px solid #ecebe6;border-left:4px solid {ORANGE}!important;padding:.6rem .9rem .55rem 1rem!important;
+  background:var(--background-color, #fff)}}
+.pwc-etapes{{background:#fff8f2;border:1px solid #fde0cc;border-radius:12px;padding:.6rem .9rem;margin:.2rem 0 .8rem;
+  font-size:.9rem;color:#3d3d3a}}
+div[data-testid="stExpander"] details{{border-radius:12px}}
+div[data-testid="stDataFrame"], div[data-testid="stDataEditor"]{{border-radius:10px}}
 div[data-testid="stMetricLabel"] p{{font-size:.82rem;color:#666666;font-weight:600;text-transform:none}}
 div[data-testid="stMetricValue"]{{font-weight:700;letter-spacing:-.01em}}
 .pwc-section{{font-size:1.05rem;font-weight:800;color:#191919;margin:1.1rem 0 .35rem;padding-left:.6rem;
@@ -1803,10 +1808,10 @@ def _analyses_da():
     k1.metric("DA", len(da))
     k2.metric("Articles", len(lg))
     k3.metric("Urgentes / critiques", f"{(da['Priorité'].isin(['Urgente', 'Critique'])).mean():.0%}")
-    k4.metric("Délai total de validation", f"{delai.mean():.1f} j" if len(delai) else "–")
+    k4.metric("Délai total de validation", f"{delai.mean():.1f} j".replace(".", ",") if len(delai) else "–")
     j1, j2, j3 = st.columns(3)
-    j1.metric("Délai visa Resp. service", f"{d1.mean():.1f} j" if len(d1) else "–")
-    j2.metric("Délai validation DG", f"{d2.mean():.1f} j" if len(d2) else "–")
+    j1.metric("Délai visa Resp. service", f"{d1.mean():.1f} j".replace(".", ",") if len(d1) else "–")
+    j2.metric("Délai validation DG", f"{d2.mean():.1f} j".replace(".", ",") if len(d2) else "–")
     j3.metric("En attente de validation", int(da["Statut"].isin(DA_EN_ATTENTE).sum()))
 
     da["Mois"] = da["_date"].dt.strftime("%Y-%m")
