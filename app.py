@@ -65,6 +65,10 @@ div[data-testid="stMetric"]{{border-radius:14px;box-shadow:0 1px 2px rgba(20,20,
 .pwc-etapes{{background:#fff8f2;border:1px solid #fde0cc;border-radius:12px;padding:.6rem .9rem;margin:.2rem 0 .8rem;
   font-size:.9rem;color:#3d3d3a}}
 div[data-testid="stExpander"] details{{border-radius:12px}}
+.pwc-engin{{line-height:1.25;font-size:.92rem}}
+.pwc-engin span{{color:#8a8a85;font-size:.78rem}}
+.st-key-carte-saisie-rapide div[data-testid="stHorizontalBlock"]{{border-bottom:1px solid #f0efe9;padding:.15rem 0 .35rem}}
+.st-key-carte-saisie-rapide div[data-testid="stHorizontalBlock"]:last-child{{border-bottom:none}}
 div[data-testid="stDataFrame"], div[data-testid="stDataEditor"]{{border-radius:10px}}
 div[data-testid="stMetricLabel"] p{{font-size:.82rem;color:#666666;font-weight:600;text-transform:none}}
 div[data-testid="stMetricValue"]{{font-weight:700;letter-spacing:-.01em}}

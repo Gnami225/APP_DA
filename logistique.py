@@ -5,6 +5,7 @@ Les onglets LOG_JOURNAL, LOG_ETATS et LOG_RAPPORTS sont lus à la demande (seule
 Rien n'est supprimé : un engin retiré est « inactif », un état de facturation est « annulé »."""
 from __future__ import annotations
 
+import html
 import io
 import json
 import re
@@ -61,22 +62,44 @@ def categories(ctx) -> pd.DataFrame:
         ctx.refresh()
         c = pd.DataFrame(log_ref.categories_defaut())
     elif len(c) and not st.session_state.get("log-tarifs-ecrits"):
-        # tarifs de référence écrits une fois pour toutes dans le Sheet (cases vides uniquement)
+        # tarifs de référence écrits une fois dans le Sheet (cases vides uniquement)
         st.session_state["log-tarifs-ecrits"] = True
-        a_ecrire = {}
-        for r in c.to_dict("records"):
-            if _f(r.get("Tarif de base (F)")) is None:
-                t = log_ref.tarif_ref(r.get("Catégorie"), as_text(r.get("Unité tarif")) or "Jour")
-                if t:
-                    a_ecrire[as_text(r["Catégorie"])] = {"Tarif de base (F)": t}
-        if a_ecrire:
-            try:
-                ctx.get_store().update_many("LOG_CATEGORIES", "Catégorie", a_ecrire)
-                ctx.refresh()
-                c = ctx.load("LOG_CATEGORIES")
-            except Exception:  # écriture impossible : la référence s'applique quand même à l'affichage
-                pass
+        n, err = appliquer_tarifs_ref(ctx)
+        if n:
+            st.toast(f"Tarifs du marché enregistrés dans le Sheet : {n} catégorie(s).", icon="💰")
+            c = ctx.load("LOG_CATEGORIES")
+        elif err:
+            st.session_state["log-tarifs-err"] = err
     return _avec_tarifs_ref(c)
+
+
+def appliquer_tarifs_ref(ctx, tout: bool = False) -> tuple[int, str]:
+    """Écrit les tarifs du marché dans LOG_CATEGORIES (cases vides, ou toutes si tout=True).
+    Retourne (nombre de catégories écrites, message d'erreur)."""
+    c = ctx.load("LOG_CATEGORIES")
+    a_ecrire = {}
+    for r in c.to_dict("records"):
+        if tout or _f(r.get("Tarif de base (F)")) is None:
+            t = log_ref.tarif_ref(r.get("Catégorie"), as_text(r.get("Unité tarif")) or "Jour")
+            cle = r.get("Catégorie")
+            if t and as_text(cle):
+                a_ecrire[cle if isinstance(cle, str) else as_text(cle)] = {"Tarif de base (F)": t}
+    if not a_ecrire:
+        return 0, ""
+    store, n, erreurs = ctx.get_store(), 0, []
+    try:
+        store.update_many("LOG_CATEGORIES", "Catégorie", a_ecrire)
+        n = len(a_ecrire)
+    except Exception:  # une clé illisible ne doit pas bloquer les autres : écriture une par une
+        for k, v in a_ecrire.items():
+            try:
+                store.update_many("LOG_CATEGORIES", "Catégorie", {k: v})
+                n += 1
+            except Exception as exc:  # noqa: BLE001
+                erreurs.append(f"{k} : {exc}")
+    if n:
+        ctx.refresh()
+    return n, "; ".join(erreurs)[:500]
 
 
 def _avec_tarifs_ref(c: pd.DataFrame) -> pd.DataFrame:
@@ -159,6 +182,15 @@ def _dernier_compteur(j: pd.DataFrame, avant: date) -> dict:
     x = j.loc[(j["d"] < pd.Timestamp(avant)) & j["Compteur fin"].notna()].sort_values(["d", "Créé le"])
     x = x.drop_duplicates("Code_Parc", keep="last")
     return {c: (v, d.date()) for c, v, d in zip(x["Code_Parc"], x["Compteur fin"], x["d"])}
+
+
+def _veille(j: pd.DataFrame, avant: date) -> dict:
+    """Dernière journée saisie de chaque engin avant une date : code -> statut, activité, conducteur, date."""
+    if not len(j):
+        return {}
+    x = j.loc[j["d"] < pd.Timestamp(avant)].sort_values(["d", "Créé le"]).drop_duplicates("Code_Parc", keep="last")
+    return {c: {"Statut jour": as_text(s), "Activité": as_text(a), "Conducteur": as_text(cd), "date": d.date()}
+            for c, s, a, cd, d in zip(x["Code_Parc"], x["Statut jour"], x["Activité"], x["Conducteur"], x["d"])}
 
 
 def _g(x) -> str:
@@ -265,6 +297,7 @@ def _base_saisie(ctx, jour: date, ch: str, extra: list[str]) -> pd.DataFrame:
     j = journal(ctx)
     eqs = {r["Code_Parc"]: r for r in pc.to_dict("records")}
     dernier = _dernier_compteur(j, jour)
+    veille = _veille(j, jour)
     du_jour = j.loc[(j["d"] == pd.Timestamp(jour)) & ((j["Chantier"] == ch) if ch else True)]
     rows, vus = [], set()
     for l in du_jour.sort_values("Code_Parc").to_dict("records"):
@@ -278,8 +311,12 @@ def _base_saisie(ctx, jour: date, ch: str, extra: list[str]) -> pd.DataFrame:
             continue
         vus.add(code)
         eq = eqs[code]
+        h = veille.get(code, {})
+        # reconduction de la veille : activité et conducteur ; une panne ou un passage au garage continue
         rows.append({"ID_Activite": "", "Code_Parc": code, "Équipement": eq["Équipement"], "Unité": eq["Unité"],
-                     "Statut jour": "", "Conducteur": as_text(eq.get("Conducteur habituel")),
+                     "Statut jour": h.get("Statut jour") if h.get("Statut jour") in INDISPO else "",
+                     "Conducteur": h.get("Conducteur") or as_text(eq.get("Conducteur habituel")),
+                     "Activité": h.get("Activité", ""),
                      "Compteur début": dernier.get(code, (None,))[0], "Chantier imputé": ch})
     df = pd.DataFrame(rows, columns=COLS_SAISIE)
     for c in ("Compteur début", "Compteur fin", "Heures de marche", "Voyages", "Carburant servi (L)",
@@ -362,9 +399,9 @@ def _vue_saisie(ctx):
     # seuls les équipements du parc logistique (avec une catégorie) : les anciens codes sans catégorie sont écartés
     pc = pc.loc[pc["Catégorie"].map(as_text) != ""] if len(pc) else pc
     eqs = {r["Code_Parc"]: r for r in pc.to_dict("records")}
-    st.markdown('<div class="pwc-etapes"><b>1.</b> Journée et chantier &nbsp;→&nbsp; <b>2.</b> Une ligne par engin '
-                '(statut, compteur de fin, activité) &nbsp;→&nbsp; <b>3.</b> Enregistrer. Les colonnes grisées se '
-                'calculent seules.</div>', unsafe_allow_html=True)
+    st.markdown('<div class="pwc-etapes"><b>1.</b> Journée et chantier &nbsp;→&nbsp; <b>2.</b> Le compteur du soir '
+                'de chaque engin (le reste est repris de la veille ou calculé) &nbsp;→&nbsp; <b>3.</b> Enregistrer.'
+                '</div>', unsafe_allow_html=True)
     c1, c2 = st.columns([1, 2])
     jour = c1.date_input("Journée", value=date.today(), max_value=date.today(), format="DD/MM/YYYY", key="log-jour")
     if role == "Pointeur":
@@ -439,41 +476,47 @@ def _vue_saisie(ctx):
         st.session_state[cle_etat] = _recalculer(d2, eqs, p, dernier)
         st.session_state[cle_v] = v + 1
 
-    # l'essentiel à gauche, les colonnes occasionnelles à droite
-    colonnes = ["Code_Parc", "Équipement", "Statut jour", "Compteur début", "Compteur fin", "Heures / km",
-                "Activité", "Conducteur", "Chantier imputé", "Qté facturable", "Montant (F)", "Carburant théo. (L)",
-                "Contrôle", "Difficultés", "Observations", "Voyages", "Carburant servi (L)", "Heures camion",
-                "Charge transportée"]
-    st.data_editor(
-        df[colonnes], hide_index=True, width="stretch", num_rows="fixed", key=cle_ed, on_change=_maj,
-        disabled=["Code_Parc", "Équipement"] + AUTO,
-        height=min(38 + 35 * len(df), 620),
-        column_config={
-            "Code_Parc": st.column_config.TextColumn("Code", width="small", pinned=True),
-            "Équipement": st.column_config.TextColumn(width="medium"),
-            "Statut jour": st.column_config.SelectboxColumn("Statut", options=STATUTS, width="small"),
-            "Compteur début": st.column_config.NumberColumn("Compteur début", format="%g"),
-            "Compteur fin": st.column_config.NumberColumn("Compteur fin", format="%g"),
-            "Heures / km": st.column_config.NumberColumn("Heures / km ⚙", format="%.1f",
-                                                         help="Automatique : compteur de fin − compteur de début "
-                                                              "(heures pour un engin, km pour un camion)"),
-            "Activité": st.column_config.TextColumn(width="medium"),
-            "Carburant servi (L)": st.column_config.NumberColumn("Gasoil servi hors magasin (L)", format="%g",
-                                                                 help="Seulement s'il a été servi en station : les "
-                                                                      "sorties du magasin sont déjà comptées"),
-            "Chantier imputé": st.column_config.SelectboxColumn("Chantier facturé", options=list(chs),
-                                                                format_func=lambda c: chs.get(c, c),
-                                                                help="Chantier à qui la prestation est imputée"),
-            "Qté facturable": st.column_config.NumberColumn("Qté facturable ⚙", format="%g",
-                                                            help="Automatique selon le tarif : heures, jour, km ou "
-                                                                 "voyages"),
-            "Montant (F)": st.column_config.NumberColumn("Montant ⚙ (F)", format="%.0f"),
-            "Carburant théo. (L)": st.column_config.NumberColumn("Gasoil théorique ⚙ (L)", format="%.1f"),
-            "Contrôle": st.column_config.TextColumn("Contrôle ⚙", width="medium"),
-            "Heures camion": st.column_config.NumberColumn("Heures (camion facturé à l'heure)", format="%g"),
-            "Voyages": st.column_config.NumberColumn(format="%g")})
-    st.caption("⚙ = calculé automatiquement après chaque saisie. Statut vide = engin non concerné (non enregistré) ; "
-               "saisir un compteur de fin met l'engin « En activité ».")
+    mode = st.segmented_control("Mode de saisie", ["⚡ Saisie rapide", "📋 Tableau complet"],
+                                default="⚡ Saisie rapide", key="log-mode", label_visibility="collapsed")
+    if mode != "📋 Tableau complet":
+        _saisie_rapide(k, df, eqs, dernier, _veille(j, jour), p, cle_etat, cle_v)
+        df = st.session_state[cle_etat]
+    else:
+        # l'essentiel à gauche, les colonnes occasionnelles à droite
+        colonnes = ["Code_Parc", "Équipement", "Statut jour", "Compteur début", "Compteur fin", "Heures / km",
+                    "Activité", "Conducteur", "Chantier imputé", "Qté facturable", "Montant (F)", "Carburant théo. (L)",
+                    "Contrôle", "Difficultés", "Observations", "Voyages", "Carburant servi (L)", "Heures camion",
+                    "Charge transportée"]
+        st.data_editor(
+            df[colonnes], hide_index=True, width="stretch", num_rows="fixed", key=cle_ed, on_change=_maj,
+            disabled=["Code_Parc", "Équipement"] + AUTO,
+            height=min(38 + 35 * len(df), 620),
+            column_config={
+                "Code_Parc": st.column_config.TextColumn("Code", width="small", pinned=True),
+                "Équipement": st.column_config.TextColumn(width="medium"),
+                "Statut jour": st.column_config.SelectboxColumn("Statut", options=STATUTS, width="small"),
+                "Compteur début": st.column_config.NumberColumn("Compteur début", format="%g"),
+                "Compteur fin": st.column_config.NumberColumn("Compteur fin", format="%g"),
+                "Heures / km": st.column_config.NumberColumn("Heures / km ⚙", format="%.1f",
+                                                             help="Automatique : compteur de fin − compteur de début "
+                                                                  "(heures pour un engin, km pour un camion)"),
+                "Activité": st.column_config.TextColumn(width="medium"),
+                "Carburant servi (L)": st.column_config.NumberColumn("Gasoil servi hors magasin (L)", format="%g",
+                                                                     help="Seulement s'il a été servi en station : les "
+                                                                          "sorties du magasin sont déjà comptées"),
+                "Chantier imputé": st.column_config.SelectboxColumn("Chantier facturé", options=list(chs),
+                                                                    format_func=lambda c: chs.get(c, c),
+                                                                    help="Chantier à qui la prestation est imputée"),
+                "Qté facturable": st.column_config.NumberColumn("Qté facturable ⚙", format="%g",
+                                                                help="Automatique selon le tarif : heures, jour, km ou "
+                                                                     "voyages"),
+                "Montant (F)": st.column_config.NumberColumn("Montant ⚙ (F)", format="%.0f"),
+                "Carburant théo. (L)": st.column_config.NumberColumn("Gasoil théorique ⚙ (L)", format="%.1f"),
+                "Contrôle": st.column_config.TextColumn("Contrôle ⚙", width="medium"),
+                "Heures camion": st.column_config.NumberColumn("Heures (camion facturé à l'heure)", format="%g"),
+                "Voyages": st.column_config.NumberColumn(format="%g")})
+        st.caption("⚙ = calculé automatiquement après chaque saisie. Statut vide = engin non concerné (non enregistré) ; "
+                   "saisir un compteur de fin met l'engin « En activité ».")
 
     remplies = df.loc[(df["Statut jour"].map(as_text) != "") | df["ID_Activite"].map(as_text).ne("")]
     calc, erreurs = [], []
@@ -509,6 +552,83 @@ def _vue_saisie(ctx):
         st.rerun()
     if st.session_state.get("log-msg"):
         st.success(st.session_state.pop("log-msg"))
+
+
+LIB_STATUT = {"En activité": "✅ Travaille", "À disposition": "🟡 À dispo", "En panne": "🔧 Panne",
+              "Au garage": "🏭 Garage", "Non affecté": "— Non affecté"}
+
+
+def _saisie_rapide(k: str, df: pd.DataFrame, eqs: dict, dernier: dict, veille: dict, p: dict, cle_etat: str,
+                   cle_v: str):
+    """Une ligne par engin : compteur du soir + statut en un clic. L'activité et le conducteur de la veille sont
+    reconduits, une panne continue ; tout le reste se calcule. Le tableau complet garde toutes les colonnes."""
+    v = st.session_state.get(cle_v, 0)
+
+    def maj(i: int, col: str, cle: str):
+        d2 = st.session_state[cle_etat].copy()
+        val = st.session_state.get(cle)
+        d2.at[i, col] = (val or "") if col != "Compteur fin" else val
+        avant = as_text(d2.at[i, "Statut jour"])
+        st.session_state[cle_etat] = _recalculer(d2, eqs, p, dernier)
+        if col == "Compteur fin" and not avant and val is not None:  # le compteur met l'engin « En activité »
+            st.session_state[f"lr-st-{k}-{i}-{v}"] = ACTIF
+
+    def tous(statut: str):
+        d2 = st.session_state[cle_etat].copy()
+        vides = d2["Statut jour"].map(as_text) == ""
+        d2.loc[vides, "Statut jour"] = statut
+        st.session_state[cle_etat] = _recalculer(d2, eqs, p, dernier)
+        st.session_state[cle_v] = v + 1
+
+    faits = int((df["Statut jour"].map(as_text) != "").sum())
+    h1, h2, h3 = st.columns([2.2, 1.4, 1.4], vertical_alignment="center")
+    h1.progress(faits / max(len(df), 1), text=f"**{faits} / {len(df)}** engins renseignés")
+    seuls = h2.toggle("Seulement ceux à faire", key=f"lr-afaire-{k}")
+    h3.button("🟡 Les autres « À dispo »", key=f"lr-dispo-{k}", on_click=tous, args=("À disposition",),
+              disabled=faits == len(df), width="stretch",
+              help="Jour de pluie, attente… : tous les engins non renseignés passent « À disposition »")
+    st.caption("Tapez le **compteur du soir** : l'engin passe « Travaille » et tout se calcule. Activité et "
+               "conducteur sont repris de la veille ; une panne d'hier est reconduite (changez-la d'un clic). "
+               "Le mode « 📋 Tableau complet » donne toutes les colonnes (voyages, gasoil servi, difficultés…).")
+    with st.container(border=True, key="carte-saisie-rapide"):
+        for i, r in df.iterrows():
+            statut = as_text(r["Statut jour"])
+            if seuls and statut:
+                continue
+            code, unite = r["Code_Parc"], as_text(r["Unité"]) or "h"
+            h = veille.get(code, {})
+            deb = r["Compteur début"]
+            info = [f"début {_g(deb)} {unite}" if pd.notna(deb) else "pas de compteur connu"]
+            if h:
+                info.append(f"hier : {h['Statut jour'] or '—'}")
+            c0, c1, c2, c3, c4 = st.columns([2.7, 1.5, 3.9, 1.9, 1.2], vertical_alignment="center", gap="small")
+            c0.markdown(f'<div class="pwc-engin"><b>{html.escape(code)}</b> · {html.escape(r["Équipement"][:34])}'
+                        f'<br><span>{html.escape(" · ".join(info))}</span></div>', unsafe_allow_html=True)
+            if unite in ("h", "km"):
+                kc = f"lr-cf-{k}-{i}-{v}"
+                c1.number_input(f"Compteur du soir ({unite})", value=None if pd.isna(r["Compteur fin"]) else
+                                float(r["Compteur fin"]), min_value=0.0, step=1.0, format="%.1f", key=kc,
+                                label_visibility="collapsed", placeholder=f"soir ({unite})",
+                                on_change=maj, args=(i, "Compteur fin", kc))
+            else:
+                c1.caption("sans compteur")
+            ks = f"lr-st-{k}-{i}-{v}"
+            if ks not in st.session_state:
+                st.session_state[ks] = statut or None
+            c2.pills("Statut", list(LIB_STATUT)[:4], format_func=LIB_STATUT.get, key=ks,
+                     label_visibility="collapsed", on_change=maj, args=(i, "Statut jour", ks))
+            ka = f"lr-act-{k}-{i}-{v}"
+            c3.text_input("Activité", value=as_text(r["Activité"]), key=ka, label_visibility="collapsed",
+                          placeholder="activité", on_change=maj, args=(i, "Activité", ka))
+            ctl = as_text(r["Contrôle"])
+            if ctl.startswith("⛔") or ctl.startswith("⚠️"):
+                c4.markdown(ctl[:2], help=ctl[2:].strip())
+            elif statut:
+                u, m = r["Heures / km"], r["Montant (F)"]
+                lignes = ([f"<b>{_g(u)} {unite}</b>"] if pd.notna(u) and u else []) + \
+                         ([f"<span>{fmt_montant(m)} F</span>"] if pd.notna(m) and m else [])
+                if lignes:
+                    c4.markdown(f'<div class="pwc-engin">{"<br>".join(lignes)}</div>', unsafe_allow_html=True)
 
 
 def _enregistrer_jour(ctx, jour: date, ch: str, calc: list[dict], j: pd.DataFrame):
@@ -1260,8 +1380,12 @@ def rapport_periode_excel(D: dict) -> bytes:
 
 
 # =========================================================================== 6. parc et tarifs
+LOG_VERSION = "03/12/2026 — saisie rapide, tarifs marché, parc Excel"
+
+
 def _vue_parc(ctx):
     admin = ctx.user.get("Rôle") in ROLES_ADMIN
+    st.caption(f"Version du module : {LOG_VERSION}")
     t1, t2, t3 = st.tabs(["Parc", "Catégories, consommations et tarifs de base", "Importer le parc"])
     with t1:
         _editer_parc(ctx, admin)
@@ -1442,6 +1566,24 @@ def _editer_categories(ctx, admin: bool):
     st.info(f"Tarifs de base proposés : {log_ref.SOURCE_TARIF}. Valeur retenue = milieu de la fourchette observée ; "
             "engins facturés à l'heure de marche = prix journée (8 h) ÷ 8. Les lignes « à confirmer » sont des "
             "estimations faute de prix publié. Modifiez librement : votre valeur remplace la référence.", icon="💰")
+    if st.session_state.get("log-tarifs-err"):
+        st.warning("Écriture automatique des tarifs incomplète : " + st.session_state["log-tarifs-err"])
+    if admin:
+        b1, b2 = st.columns(2)
+        if b1.button("💰 Enregistrer les tarifs du marché (cases vides)", key="logk-ref", width="stretch"):
+            n, err = appliquer_tarifs_ref(ctx)
+            st.session_state["logk-msg"] = (n, err)
+            st.session_state["logk-v"] = st.session_state.get("logk-v", 0) + 1
+            st.rerun()
+        if b2.button("♻️ Remplacer TOUS les tarifs par ceux du marché", key="logk-ref-tout", width="stretch"):
+            n, err = appliquer_tarifs_ref(ctx, tout=True)
+            st.session_state["logk-msg"] = (n, err)
+            st.session_state["logk-v"] = st.session_state.get("logk-v", 0) + 1
+            st.rerun()
+        if st.session_state.get("logk-msg"):
+            n, err = st.session_state.pop("logk-msg")
+            (st.error if err else st.success)(f"{n} tarif(s) enregistré(s) dans le Sheet." + (f" Erreurs : {err}"
+                                                                                             if err else ""))
     vv = st.session_state.get("logk-v", 0)
     ordre = ["Catégorie", "Famille", "Unité tarif", "Tarif de base (F)", "Prix marché (F/jour)", "Source du tarif",
              "Unité compteur", "Facteur de charge", "Puissance type (kW)", "Conso théorique", "Unité conso",
