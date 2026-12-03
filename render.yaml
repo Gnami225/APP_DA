@@ -1,0 +1,30 @@
+# Déploiement Render (Blueprint) : l'app Streamlit + sa base PostgreSQL, à Francfort (région la plus proche
+# d'Abidjan). Render › New › Blueprint › dépôt app_da. Les secrets (clé Google, PIN admin, clé Claude…) ne sont
+# PAS ici : ajoutez-les ensuite dans Render › da-chantier-pwc › Environment › Secret Files › « secrets.toml ».
+services:
+  - type: web
+    name: da-chantier-pwc
+    runtime: python
+    region: frankfurt
+    plan: standard            # 1 CPU / 2 Go ; « starter » (0,5 CPU / 512 Mo) possible mais juste en mémoire
+    buildCommand: pip install -r requirements.txt
+    startCommand: streamlit run app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true
+    healthCheckPath: /_stcore/health
+    autoDeploy: true          # chaque mise à jour du dépôt GitHub est déployée automatiquement
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: DATABASE_URL     # adresse interne de la base, fournie par Render (jamais écrite dans le code)
+        fromDatabase:
+          name: da-pwc-db
+          property: connectionString
+
+databases:
+  - name: da-pwc-db
+    region: frankfurt
+    plan: basic-256mb
+    diskSizeGB: 5
+    databaseName: da_pwc
+    user: da_pwc
+    postgresMajorVersion: "16"
+    ipAllowList: []           # accessible uniquement par l'app (aucun accès depuis Internet)

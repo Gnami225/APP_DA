@@ -269,7 +269,8 @@ def onglet_logistique(ctx):
     if role in ROLES_LOG_SAISIE:
         vues.append("📝 Saisie du jour")
     if role != "Pointeur":
-        vues += ["🧾 Compte rendu", "⛽ Carburant", "💰 Facturation interne", "📊 Tableau de bord"]
+        vues += ["🚚 Bons à enlever", "🧾 Compte rendu", "⛽ Carburant", "💰 Facturation interne",
+                 "📊 Tableau de bord"]
     if role in ROLES_LOG:
         vues.append("⚙️ Parc & tarifs")
     if not len(parc(ctx)) and role in ROLES_LOG:
@@ -277,11 +278,13 @@ def onglet_logistique(ctx):
                 "PARC_LOGISTIQUE.xlsx fourni).")
     # la Direction choisit sa vue : rien n'est chargé tant qu'elle n'ouvre pas le module
     defaut = vues[0] if role in ROLES_LOG_SAISIE else None
-    vue = st.segmented_control("Logistique", vues, default=defaut, key="log-vue", label_visibility="collapsed")
+    vue = st.segmented_control("Logistique", vues, default=None if "log-vue" in st.session_state else defaut,
+                               key="log-vue", label_visibility="collapsed")
     if not vue:
         st.caption("Choisissez une vue : compte rendu du jour, carburant, facturation interne ou tableau de bord.")
         return
-    {"📝 Saisie du jour": _vue_saisie, "🧾 Compte rendu": _vue_rapport, "⛽ Carburant": _vue_carburant,
+    import enlevements
+    {"📝 Saisie du jour": _vue_saisie, "🚚 Bons à enlever": enlevements.vue_bons, "🧾 Compte rendu": _vue_rapport, "⛽ Carburant": _vue_carburant,
      "💰 Facturation interne": _vue_facturation, "📊 Tableau de bord": _vue_tableau,
      "⚙️ Parc & tarifs": _vue_parc}[vue](ctx)
 
@@ -1380,7 +1383,7 @@ def rapport_periode_excel(D: dict) -> bytes:
 
 
 # =========================================================================== 6. parc et tarifs
-LOG_VERSION = "03/12/2026 — saisie rapide, tarifs marché, parc Excel"
+LOG_VERSION = "03/12/2026 — bons à enlever, seuils et tableau de bord stock, PostgreSQL"
 
 
 def _vue_parc(ctx):

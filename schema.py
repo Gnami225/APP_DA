@@ -54,6 +54,14 @@ TABLES = {
                          "Unité", "Quantité", "Code_Parc", "Bénéficiaire", "Motif", "ID_BC", "N° BC", "N° BL",
                          "ID_Livraison", "ID_Transfert", "Magasin lié", "Statut", "Valeur unitaire", "Saisi par",
                          "Créé le", "N° bon", "Historique", "Source", "ID_Document", "Solde fiche"],
+    # seuils de sécurité du stock : règle par famille (héritée par tous ses articles, y compris les nouveaux),
+    # exception par article, règle par défaut (Portée = Défaut)
+    "SEUILS_STOCK": ["ID_Seuil", "Portée", "Clé", "Mode", "Jours couverture", "Quantité mini", "Jours max",
+                     "Modifié le", "Modifié par"],
+    # enlèvements de marchandise chez le fournisseur par la logistique (une ligne par article et par passage)
+    "ENLEVEMENTS": ["ID_Enlevement", "N° bon enlèvement", "Date", "ID_BC", "N° BC", "ID_LigneBC", "Code Article",
+                    "Désignation", "Référence", "Unité", "Qté commandée", "Qté enlevée", "Fournisseur", "Chantier",
+                    "Véhicule", "Chauffeur", "Observation", "Saisi par", "Créé le", "Statut"],
     # consommation de l'API Claude (estimation par appel)
     "CONSO_IA": ["Date", "Utilisateur", "Fonction", "Modèle", "Jetons entrée", "Jetons sortie", "Recherches web",
                  "Coût estimé $"],
@@ -159,6 +167,7 @@ PARAMETRES_DEFAUT = {  # valeurs initiales, modifiables dans Administration > Pa
     "Logistique : km max par jour": "800",
     "Logistique : heures max par jour": "24",
     "Préfixe état logistique": "EFL-",
+    "Logistique : délai d'enlèvement (jours)": "7",
     "Familles sans alerte prix": "TRANSPORT & LOGISTIQUE; FRAIS ADMIN. VÉHICULES; RÉPARATIONS & ENTRETIEN ENGINS; "
                                  "LOCATION ENGINS & MATÉRIEL",
 }

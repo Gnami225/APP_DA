@@ -337,3 +337,62 @@ Mise en route :
 - Statistiques / Analyses : dépense par équipement (code parc), évolution par chantier, matrice chantiers ×
   familles, demandes par équipement et par chantier, achats par chantier et par équipement.
 - requirements.txt : ajout de matplotlib (graphiques des PDF).
+
+---
+
+## PostgreSQL + hébergement Render (décembre 2026)
+
+### Ce qui change
+- **Base de données : PostgreSQL** (Render Postgres, Francfort). Lecture de toute la base ≈ 0,2 s, au lieu de
+  plusieurs secondes avec Google Sheets, et sans limite de quota Google.
+- **Hébergement : Render** (service web payant, Francfort) : plus de mise en veille, machine dédiée.
+- **Le Google Sheet devient une copie de sauvegarde**, mise à jour automatiquement chaque jour (et à la demande).
+  Ne plus saisir dedans.
+- Les tableaux de bord lourds (Statistiques, Analyses, Administration) ne sont calculés qu'à l'ouverture de
+  leur onglet.
+- Aucune fonctionnalité ne change.
+
+### Mise en place (une seule fois)
+1. Mettre les fichiers du zip dans le dépôt GitHub `app_da` (à la racine, à la place des anciens) — dont
+   `render.yaml`, `.gitignore` et `requirements.txt`.
+2. Créer un compte sur render.com (carte bancaire internationale requise) puis
+   **New › Blueprint › dépôt app_da**. Render lit `render.yaml` et crée l'app + la base (Francfort).
+3. Dans **da-chantier-pwc › Environment › Secret Files**, ajouter un fichier nommé **`secrets.toml`** et y
+   coller le contenu des secrets de Streamlit Cloud (Settings › Secrets), tel quel. `DATABASE_URL` est fourni
+   automatiquement par Render : ne l'écrivez nulle part.
+4. Ouvrir l'adresse Render (https://da-chantier-pwc.onrender.com ou similaire), se connecter en administrateur :
+   **Administration › 🗄️ Base de données** :
+   - « 🧪 Copier pour essai » : vérifie la copie, onglet par onglet (l'app reste sur le Google Sheet) ;
+   - le soir, quand personne ne saisit : cocher la case puis « 🚚 Copier et basculer sur PostgreSQL ».
+5. Envoyer la nouvelle adresse aux utilisateurs. L'ancienne adresse Streamlit Cloud affiche automatiquement
+   « L'application a déménagé » avec le lien ; vous pouvez ensuite la supprimer (Streamlit Cloud › ⋮ › Delete).
+
+### Sécurité
+- Les secrets restent dans le Secret File Render, jamais dans GitHub ni dans un message (`.gitignore` ajouté).
+- La base n'est joignable que par l'app (`ipAllowList: []`).
+- Retour arrière possible à tout moment : Administration › Base de données › « Revenir au Google Sheet »
+  (sauvegarde complète puis bascule, aucune donnée perdue).
+- Sauvegarde Excel complète téléchargeable depuis le même écran.
+
+### Coût indicatif (tarifs Render, décembre 2026)
+- Service web `standard` (1 CPU, 2 Go) : 25 $/mois — ou `starter` (0,5 CPU, 512 Mo) : 7 $/mois, plus juste en
+  mémoire quand plusieurs personnes travaillent en même temps.
+- Base `basic-256mb` : 6 $/mois + stockage (5 Go × 0,30 $).
+
+---
+
+## Stock, seuils de sécurité et bons à enlever (03/12/2026)
+
+- **Stocks › 📊 Tableau de bord** (Admin, Direction, Acheteur ; le magasinier a le sien dans Magasin) : valeur,
+  ruptures, articles sous le seuil, consommation 12 mois, rotation, stock dormant, couverture ; graphiques ;
+  liste « À traiter » avec **DA de réassort** pré-remplie ; export PDF et Excel.
+- **Stocks › 🛡️ Seuils de sécurité** (réglage : Admin) : une règle par famille (héritée par les nouveaux
+  articles), exceptions par article, règle par défaut. « ✨ Proposer des seuils » part des délais
+  d'approvisionnement réels (BC → livraison). Nouvel onglet de base : SEUILS_STOCK.
+- **Logistique › 🚚 Bons à enlever** : BC validés, enlèvement total ou partiel article par article, véhicule,
+  chauffeur, n° de bon ; statut de chaque bon (À enlever › Partiellement enlevé › Enlevé › Réceptionné),
+  détail article par article, historique, annulation d'une saisie erronée, alerte au-delà du délai (paramètre
+  « Logistique : délai d'enlèvement (jours) », 7 par défaut). Nouvel onglet de base : ENLEVEMENTS.
+- **Bandeau « À faire »** sous l'en-tête, selon le rôle (DA / BC à valider, bons à enlever, articles à
+  réapprovisionner, articles à cataloguer) : un clic ouvre le bon écran.
+- Achats › Suivi livraisons : colonne « Enlèvement ». Magasin : nombre de BC enlevés en route vers le chantier.

@@ -9,3 +9,5 @@ anthropic>=0.40
 pypdf>=4.0
 requests>=2.31
 matplotlib>=3.7
+psycopg[binary]>=3.2
+psycopg-pool>=3.2

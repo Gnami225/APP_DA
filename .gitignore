@@ -1,0 +1,7 @@
+# ne jamais publier les secrets ni les données locales
+.streamlit/secrets.toml
+secrets.toml
+*.json.key
+data/
+__pycache__/
+*.pyc

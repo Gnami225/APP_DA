@@ -9,7 +9,7 @@ import difflib
 import hashlib
 import io
 import os
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -66,6 +66,12 @@ div[data-testid="stMetric"]{{border-radius:14px;box-shadow:0 1px 2px rgba(20,20,
   font-size:.9rem;color:#3d3d3a}}
 div[data-testid="stExpander"] details{{border-radius:12px}}
 .pwc-engin{{line-height:1.25;font-size:.92rem}}
+.st-key-afaire{{gap:.45rem;flex-wrap:wrap;margin:-.2rem 0 .3rem}}
+.pwc-afaire{{font-size:.78rem;font-weight:700;color:#8a8a85;text-transform:uppercase;letter-spacing:.04em}}
+.st-key-afaire button{{background:#fff4ec!important;border:1px solid #f9c7a5!important;border-radius:1rem!important;
+padding:.15rem .75rem!important;min-height:0!important}}
+.st-key-afaire button p{{font-size:.85rem;font-weight:600;color:#a4440f}}
+.st-key-afaire button:hover{{background:#ffe6d4!important}}
 .pwc-engin span{{color:#8a8a85;font-size:.78rem}}
 .st-key-carte-saisie-rapide div[data-testid="stHorizontalBlock"]{{border-bottom:1px solid #f0efe9;padding:.15rem 0 .35rem}}
 .st-key-carte-saisie-rapide div[data-testid="stHorizontalBlock"]:last-child{{border-bottom:none}}
@@ -132,7 +138,45 @@ VERSION_SCHEMA = hashlib.md5((repr(sorted(TABLES.items())) + (APP_DIR / "storage
                              .encode()).hexdigest()[:10]
 
 
+def _url_postgres() -> str:
+    """Adresse de la base PostgreSQL : secret DATABASE_URL ou variable d'environnement (hébergeur)."""
+    return str(_secret("DATABASE_URL") or os.environ.get("DATABASE_URL") or "").strip()
+
+
+@st.cache_resource(show_spinner="Connexion à la base…")
+def _store_pg(url: str, version_schema: str):
+    from storage import PostgresStore
+    return PostgresStore(url)
+
+
+def store_postgres():
+    """Base PostgreSQL configurée (active ou en attente de migration), sinon None."""
+    url = _url_postgres()
+    if not url:
+        return None
+    try:
+        return _store_pg(url, VERSION_SCHEMA)
+    except Exception as exc:  # noqa: BLE001
+        st.error("Connexion à PostgreSQL impossible : vérifiez DATABASE_URL (hôte, mot de passe, port). "
+                 f"Détail : {type(exc).__name__}")
+        st.stop()
+
+
+def store_google():
+    """Le Google Sheet (base actuelle, ou copie de sauvegarde une fois PostgreSQL actif), sinon None."""
+    sa, sheet_id = _service_account(), _secret("SHEET_ID")
+    return _store_google(sheet_id, VERSION_SCHEMA) if sa and sheet_id else None
+
+
 def get_store():
+    pg = store_postgres()
+    # PostgreSQL sert de base dès la bascule (écran Administration › Base de données). Sans Google Sheet
+    # configuré, il est utilisé directement, sans être marqué « actif » : si les secrets Google sont ajoutés
+    # ensuite (premier déploiement), la copie du Google Sheet reste proposée.
+    if pg is not None and (pg.actif or not (_secret("SHEET_ID") and _service_account())):
+        TTL["dynamique"] = 60  # lectures quasi instantanées : données des autres utilisateurs plus fraîches
+        _sauvegarde_du_jour(date.today().isoformat())
+        return _Trace(pg)
     sa, sheet_id = _service_account(), _secret("SHEET_ID")
     if sa and sheet_id:
         try:
@@ -153,6 +197,49 @@ def get_store():
     path = os.environ.get("DA_EXCEL_PATH", str(APP_DIR / "data" / "PWC_DA_local.xlsx"))
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     return _Trace(_store_excel(path, VERSION_SCHEMA))
+
+
+def sauvegarder_vers_google() -> str:
+    """Copie complète de PostgreSQL dans le Google Sheet (sauvegarde lisible par tous)."""
+    import time
+    pg, gs = store_postgres(), store_google()
+    if pg is None or gs is None:
+        return "Pas de Google Sheet configuré : sauvegarde Google impossible (utilisez la sauvegarde Excel)."
+    t = time.time()
+    data = pg.read_all()
+    n = gs.ecrire_tout(data, pg._headers)
+    quand = datetime.now().strftime("%d/%m/%Y %H:%M")
+    pg.set_meta("sauvegarde_google", {"le": quand, "iso": datetime.now().isoformat(), "onglets": n, "lignes": int(sum(len(d) for d in data.values())),
+                                      "duree_s": round(time.time() - t, 1)})
+    return f"Sauvegarde du {quand} : {n} onglets copiés dans le Google Sheet."
+
+
+@st.cache_resource(show_spinner=False)
+def _sauvegarde_du_jour(jour: str) -> bool:
+    """Une fois par jour et par serveur, en arrière-plan : PostgreSQL → Google Sheet."""
+    import threading
+
+    def tache():
+        import time
+        time.sleep(90)  # laisse démarrer l'app
+        try:
+            sauvegarder_vers_google()
+        except Exception as exc:  # noqa: BLE001
+            pg = store_postgres_sans_ui()
+            if pg is not None:
+                pg.set_meta("sauvegarde_google_erreur", {"le": datetime.now().strftime("%d/%m/%Y %H:%M"),
+                                                         "iso": datetime.now().isoformat(), "erreur": f"{type(exc).__name__}: {exc}"[:300]})
+    if _secret("SHEET_ID"):
+        threading.Thread(target=tache, daemon=True).start()
+    return True
+
+
+def store_postgres_sans_ui():
+    url = _url_postgres()
+    try:
+        return _store_pg(url, VERSION_SCHEMA) if url else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 @st.cache_resource(show_spinner=False)
@@ -181,7 +268,7 @@ def _services_pwc() -> bool:
 
 # Onglets qui changent peu (gardés 15 min) et onglets de saisie (gardés 3 min). Les données restent en
 # mémoire du serveur sans copie (cache_resource) : chaque lecture est instantanée.
-STATIQUES = ["ARTICLES", "PARC", "CHANTIERS", "SERVICES", "UTILISATEURS", "PARAMETRES", "CONDITIONS_REGLEMENT",
+STATIQUES = ["ARTICLES", "SEUILS_STOCK", "PARC", "CHANTIERS", "SERVICES", "UTILISATEURS", "PARAMETRES", "CONDITIONS_REGLEMENT",
              "FOURNISSEURS", "PRIX_HISTORIQUE"]
 # Onglets lus seulement quand un écran en a besoin (module Logistique : gros volumes), gardés 3 min
 A_LA_DEMANDE = set(getattr(__import__("schema"), "TABLES_A_LA_DEMANDE", ()))
@@ -1585,9 +1672,118 @@ def onglet_admin_da(user: dict):
                 st.info("Aucune modification à enregistrer.")
 
 
+def onglet_base(user: dict):
+    """Base de données : migration Google Sheet → PostgreSQL, sauvegardes, retour arrière."""
+    import time
+    pg = store_postgres()
+    gs_ok = bool(_secret("SHEET_ID") and _service_account())
+    actuelle = ("PostgreSQL" if pg is not None and (pg.actif or not gs_ok) else
+                "Google Sheet" if gs_ok else "Fichier Excel local")
+    t = time.time()
+    get_store().read_all(["CHANTIERS", "SERVICES"])
+    lecture = time.time() - t
+    graphs.kpis([{"label": "Base utilisée", "valeur": actuelle},
+                 {"label": "Temps d'une lecture", "valeur": f"{lecture * 1000:,.0f} ms".replace(",", " "),
+                  "aide": "Lecture de deux petits onglets, mesurée à l'ouverture de cet écran"}], par_ligne=2)
+    if pg is None:
+        st.info("**PostgreSQL n'est pas encore branché.** Ajoutez la ligne `DATABASE_URL = \"postgresql://…\"` dans "
+                "les secrets de l'app (ou la variable d'environnement DATABASE_URL chez l'hébergeur), puis "
+                "redémarrez : cet écran proposera alors de copier le Google Sheet dans PostgreSQL. "
+                "Ne collez jamais cette adresse ailleurs (elle contient le mot de passe).")
+        return
+    if not pg.actif and not gs_ok:
+        st.info("PostgreSQL est utilisé directement : aucun Google Sheet n'est configuré dans les secrets. Pour "
+                "y copier vos données existantes, ajoutez les secrets Google (SHEET_ID et la clé) puis revenez ici.")
+        return
+    if not pg.actif:
+        st.warning("**PostgreSQL est connecté mais pas encore utilisé** : l'app travaille toujours sur le Google "
+                   "Sheet. Copiez les données puis basculez — de préférence quand personne ne saisit (le soir).")
+        nb_pg = pg.compter()
+        if any(nb_pg.values()):
+            st.caption(f"PostgreSQL contient déjà {sum(nb_pg.values())} ligne(s) (copie d'essai) : elles seront "
+                       "remplacées par la copie.")
+        c1, c2 = st.columns(2)
+        essai = c1.button("🧪 Copier pour essai (sans basculer)", width="stretch", key="pg-essai")
+        st.text_input("Adresse de la nouvelle app (affichée aux utilisateurs de l'ancienne adresse)",
+                      value=os.environ.get("RENDER_EXTERNAL_URL", ""), key="pg-url",
+                      placeholder="https://da-chantier-pwc.onrender.com")
+        ok = st.checkbox("J'ai prévenu les utilisateurs : personne ne saisit pendant la copie (1 à 2 minutes)",
+                         key="pg-ok")
+        go = c2.button("🚚 Copier et basculer sur PostgreSQL", type="primary", width="stretch", disabled=not ok,
+                       key="pg-go")
+        if essai or go:
+            gs = store_google()
+            with st.spinner("Lecture du Google Sheet…"):
+                data = gs.read_all()
+            with st.spinner("Copie dans PostgreSQL…"):
+                pg.importer(data, gs._headers)
+                nb = pg.compter()
+            ecarts = {t: (len(d), nb.get(t, 0)) for t, d in data.items() if len(d) != nb.get(t, 0)}
+            st.dataframe(pd.DataFrame([{"Onglet": t, "Google Sheet": len(d), "PostgreSQL": nb.get(t, 0),
+                                        "Contrôle": "✅" if len(d) == nb.get(t, 0) else "⛔"}
+                                       for t, d in data.items()]), hide_index=True, width="stretch", height=300)
+            if ecarts:
+                st.error("Écarts de copie : la bascule est annulée. " + ", ".join(ecarts))
+                return
+            total = int(sum(len(d) for d in data.values()))
+            if go:
+                url_app = (st.session_state.get("pg-url") or os.environ.get("RENDER_EXTERNAL_URL") or "").strip()
+                _marquer_base(pg, "PostgreSQL" + (f" — {url_app}" if url_app else ""))
+                pg.set_meta("migration", {"le": datetime.now().strftime("%d/%m/%Y %H:%M"), "lignes": total,
+                                          "par": user.get("Nom", "")})
+                pg.set_meta("base_active", True)
+                refresh(complet=True)
+                st.session_state["pg-msg"] = f"Bascule réussie : {total} lignes copiées, l'app travaille sur PostgreSQL."
+                st.rerun()
+            st.success(f"Copie d'essai réussie : {total} lignes, aucun écart. L'app reste sur le Google Sheet.")
+        return
+    if st.session_state.get("pg-msg"):
+        st.success(st.session_state.pop("pg-msg"))
+    mig = pg.meta("migration") or {}
+    sv = pg.meta("sauvegarde_google") or {}
+    err = pg.meta("sauvegarde_google_erreur") or {}
+    st.success(f"**PostgreSQL est la base de l'app**" + (f" depuis le {mig['le']} ({mig['lignes']} lignes migrées)."
+                                                        if mig else "."))
+    if gs_ok:
+        st.caption("Sauvegarde automatique chaque jour vers le Google Sheet, qui devient une copie de lecture : "
+                   "ne saisissez plus dedans (les modifications y seraient écrasées par la sauvegarde suivante).")
+        st.markdown(f"Dernière sauvegarde Google : **{sv.get('le', 'aucune')}**"
+                    + (f" — {sv['lignes']} lignes en {sv['duree_s']} s" if sv else ""))
+        if err and (not sv or err.get("iso", "") > sv.get("iso", "")):
+            st.warning(f"Dernière sauvegarde automatique en échec ({err.get('le')}) : {err.get('erreur')}")
+    c1, c2 = st.columns(2)
+    if gs_ok and c1.button("☁️ Sauvegarder maintenant vers le Google Sheet", width="stretch", key="pg-sv"):
+        with st.spinner("Sauvegarde…"):
+            st.success(sauvegarder_vers_google())
+    if c2.button("📦 Préparer une sauvegarde Excel complète", width="stretch", key="pg-xl"):
+        with st.spinner("Préparation…"):
+            buf = io.BytesIO()
+            with pd.ExcelWriter(buf, engine="openpyxl") as w:
+                for t, d in pg.read_all().items():
+                    d.to_excel(w, sheet_name=t[:31], index=False)
+            st.session_state["pg-xl-data"] = buf.getvalue()
+    if st.session_state.get("pg-xl-data"):
+        st.download_button("⬇️ Télécharger la sauvegarde Excel", st.session_state["pg-xl-data"], key="pg-xl-dl",
+                           file_name=f"Sauvegarde_DA_PWC_{date.today():%Y%m%d}.xlsx", type="primary",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    if gs_ok:
+        with st.expander("↩️ Revenir au Google Sheet (secours)"):
+            st.caption("Copie d'abord toute la base PostgreSQL dans le Google Sheet, puis l'app retravaille sur le "
+                       "Google Sheet. Aucune donnée n'est perdue.")
+            if st.button("Sauvegarder puis revenir au Google Sheet", key="pg-retour"):
+                with st.spinner("Sauvegarde puis bascule…"):
+                    _marquer_base(pg, "Google Sheet")
+                    sauvegarder_vers_google()
+                    pg.set_meta("base_active", False)
+                    refresh(complet=True)
+                st.rerun()
+
+
 def onglet_admin(user: dict):
-    t1, t5, t6, t2, t3, t4 = st.tabs(["Demandes d'achat", "Articles à cataloguer", "🤖 IA référentiels",
-                                      "Utilisateurs & accès", "Paramètres", "Archivage"])
+    t1, t5, t6, t2, t3, t4, t7 = st.tabs(["Demandes d'achat", "Articles à cataloguer", "🤖 IA référentiels",
+                                          "Utilisateurs & accès", "Paramètres", "Archivage", "🗄️ Base de données"])
+    with t7:
+        onglet_base(user)
     with t6:
         import auto_ia
         auto_ia.onglet_ia_referentiels(contexte(user))
@@ -1895,6 +2091,12 @@ def _fragment(fn, nom: str):
     """Exécute fn dans un fragment Streamlit (rafraîchissement local), sinon normalement."""
     frag = None if os.environ.get("DA_SANS_FRAGMENT") else getattr(st, "fragment", None)
     if frag is None:
+        if os.environ.get("DA_PROFIL"):
+            import time
+            t = time.time()
+            fn()
+            print(f"PROFIL {nom} {time.time() - t:.2f}s")
+            return None
         return fn()
 
     def corps():
@@ -1930,8 +2132,92 @@ def bloquer_traduction():
         components.html(js, height=0)
 
 
+PARAM_BASE = "Base de l'app"
+ONGLETS_A_LA_DEMANDE = {"Statistiques", "Analyses", "Administration"}
+
+
+def _verifier_base_deplacee():
+    """Ancienne adresse (Streamlit Cloud, sur le Google Sheet) après la bascule sur PostgreSQL : on bloque la
+    saisie et on renvoie vers la nouvelle adresse, pour que personne n'écrive dans la copie de sauvegarde."""
+    pg = store_postgres_sans_ui()
+    if pg is not None and pg.actif:
+        return
+    pr = load("PARAMETRES")
+    val = dict(zip(pr["Paramètre"].map(as_text), pr["Valeur"].map(as_text))).get(PARAM_BASE, "")
+    if val.startswith("PostgreSQL"):
+        url = val.split("—", 1)[-1].strip() if "—" in val else ""
+        st.error("**L'application a déménagé.** Cette adresse n'est plus utilisée : le Google Sheet n'est plus "
+                 "qu'une copie de sauvegarde. Utilisez la nouvelle adresse"
+                 + (f" : [{url}]({url})" if url.startswith("http") else " communiquée par l'administrateur."))
+        st.stop()
+
+
+def _marquer_base(pg, texte: str):
+    """Note dans PARAMETRES (PostgreSQL et Google Sheet) où se trouve la base de l'app."""
+    for store in (pg, store_google()):
+        if store is None:
+            continue
+        pr = store.read("PARAMETRES")
+        if (pr["Paramètre"].map(as_text) == PARAM_BASE).any():
+            store.update_many("PARAMETRES", "Paramètre", {PARAM_BASE: {"Valeur": texte}})
+        else:
+            store.append("PARAMETRES", [{"Paramètre": PARAM_BASE, "Valeur": texte}])
+
+
+def _bandeau_a_faire(user: dict, ctx, onglets: dict):
+    """Ce qui attend l'utilisateur, selon son rôle : un clic ouvre le bon écran."""
+    role = user["Rôle"]
+    cle_onglets = f"onglets-{role}"
+    items = []  # (libellé, onglet, {clé: valeur} à poser avant l'affichage)
+    try:
+        if "Validation DA" in onglets:
+            n = nb_a_valider(user)
+            if n:
+                items.append((f"🔔 {n} DA à valider", "Validation DA", {}))
+        if "Validation BC" in onglets:
+            bc = load("BC")
+            n = int((bc["Statut"].map(as_text) == "Émis").sum()) if len(bc) else 0
+            if n:
+                items.append((f"🧾 {n} BC à valider", "Validation BC", {}))
+        if "Logistique" in onglets and role != "Pointeur":
+            import enlevements
+            n, r = enlevements.nb_a_enlever(ctx)
+            if n:
+                items.append((f"🚚 {n} bon(s) à enlever" + (f" · {r} en retard" if r else ""), "Logistique",
+                              {"log-vue": "🚚 Bons à enlever"}))
+        if "Stocks" in onglets or "Magasin" in onglets:
+            import stock_pilotage as SP
+            mag = as_text(user.get("Chantier")) if "Magasin" in onglets else None
+            n = SP.nb_a_traiter(ctx, mag)
+            if n:
+                if "Magasin" in onglets:
+                    items.append((f"🟠 {n} article(s) à réapprovisionner", "Magasin",
+                                  {f"mag-vue-{mag}": "📊 Tableau de bord"}))
+                else:
+                    items.append((f"🟠 {n} article(s) en rupture ou sous le seuil", "Stocks",
+                                  {"stk-vue": "📊 Tableau de bord"}))
+        if role == "Admin":
+            n = catalogage.nb_a_analyser(ctx)
+            if n:
+                items.append((f"📦 {n} article(s) à cataloguer", "Administration", {}))
+    except Exception:  # noqa: BLE001  le bandeau ne doit jamais bloquer l'app
+        return
+    if not items:
+        return
+
+    def aller(onglet, etat):
+        st.session_state[cle_onglets] = onglet
+        for k, v in etat.items():
+            st.session_state[k] = v
+    with st.container(key="afaire", horizontal=True, vertical_alignment="center"):
+        st.markdown('<span class="pwc-afaire">À faire</span>', unsafe_allow_html=True)
+        for i, (lib, onglet, etat) in enumerate(items):
+            st.button(lib, key=f"afaire-{i}", type="tertiary", on_click=aller, args=(onglet, etat))
+
+
 def main():
     ia.brancher_conso(get_store)  # compteur de consommation de l'API Claude (table CONSO_IA)
+    _verifier_base_deplacee()
     bloquer_traduction()
     restaurer_session()
     if (st.session_state.get("user") or {}).get("Rôle") in LARGE and _u.get("Rôle") not in LARGE:
@@ -1941,14 +2227,6 @@ def main():
     user = st.session_state.user
     admin = user["Rôle"] in ROLES_ADMIN
     badge = f'<span class="pwc-badge">{user["Rôle"].upper()}</span>' if user["Rôle"] != "Demandeur" else ""
-    if user["Rôle"] in ROLES_VALID_DA:
-        n_val = nb_a_valider(user)
-        if n_val:
-            badge += f'<br><span class="pwc-badge">🔔 {n_val} DA à valider</span>'
-    if user["Rôle"] == "Admin":
-        n_cat = catalogage.nb_a_analyser(contexte(user))
-        if n_cat:
-            badge += f'<br><span class="pwc-badge">📦 {n_cat} article(s) à cataloguer</span>'
     h1, h0, h2 = st.columns([5, 1, 1], vertical_alignment="center")
     h1.markdown(f'<div class="pwc-bar"><div class="t">DA <span>Chantier</span> PWC</div>'
                 f'<div class="u">{user["Nom"]}{badge}</div></div>', unsafe_allow_html=True)
@@ -1988,8 +2266,15 @@ def main():
         onglets["Statistiques"] = lambda: stats.onglet_statistiques(ctx)  # administrateurs uniquement
     if role in ROLES_ADMIN | ROLES_VALID_BC:
         onglets["Analyses"] = lambda: onglet_analyses(ctx)
-    # chaque onglet est un « fragment » : un clic dans un onglet ne recalcule que cet onglet
-    for i, (tab, fn) in enumerate(zip(st.tabs(list(onglets)), onglets.values())):
+    _bandeau_a_faire(user, ctx, onglets)
+    # chaque onglet est un « fragment » : un clic dans un onglet ne recalcule que cet onglet.
+    # Les tableaux de bord lourds (statistiques, analyses, administration) ne sont calculés que lorsqu'ils sont
+    # ouverts ; les onglets de saisie restent toujours prêts (une saisie en cours n'est jamais perdue).
+    tous = bool(os.environ.get("DA_SANS_FRAGMENT"))  # tests : tout afficher
+    tabs = st.tabs(list(onglets), key=f"onglets-{role}", on_change="rerun")
+    for i, (nom, tab, fn) in enumerate(zip(onglets, tabs, onglets.values())):
+        if nom in ONGLETS_A_LA_DEMANDE and not tous and not tab.open:
+            continue
         with tab:
             _fragment(fn, f"onglet-{i}")
 

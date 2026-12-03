@@ -1391,7 +1391,11 @@ def onglet_livraisons(ctx):
     f = f.sort_values("Date BC").head(300)
 
     version = st.session_state.get("liv_v", 0)
+    import enlevements
+    eb, _, _ = enlevements.donnees(ctx)
+    enl = dict(zip(eb["_id"], eb["Statut enlèvement"].map(enlevements.ICONES))) if len(eb) else {}
     v = pd.DataFrame({"✓": False, "ID_BC": f["_id"], "N° BC": f["N° BC"].map(as_text),
+                      "Enlèvement": f["_id"].map(lambda i: enl.get(i, "")),
                       "Date BC": f["Date BC"].map(fmt_date), "Chantier": f["Chantier"].map(as_text),
                       "Fournisseur": f["Fournisseur"].map(as_text), "Statut BC": f["Statut"].map(as_text),
                       "Livraison": f["Livraison"], "Âge (j)": f["Âge (j)"],

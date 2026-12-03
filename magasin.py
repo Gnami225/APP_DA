@@ -166,12 +166,22 @@ def onglet_magasin(ctx, magasin: str | None = None):
         st.markdown(f"**{salutation(ctx.user)}, bienvenue au magasin de {noms.get(mag, mag)}.** 👋")
     nt = _transferts_a_recevoir(ctx, mag)
     nt = nt["ID_Transfert"].nunique() if len(nt) else 0
+    import stock_pilotage as SP
+    e = SP.etat(ctx, mag)
+    n_bas = int((e["Statut"] == "🟠 Sous le seuil").sum()) if len(e) else 0
+    import enlevements
+    eb, _, _ = enlevements.donnees(ctx)
+    en_route = int(((eb["Chantier"].map(as_text) == mag) & eb["Statut enlèvement"].isin(
+        ["Enlevé", "Partiellement enlevé"])).sum()) if len(eb) else 0
     st.markdown(f"📦 **{int((t['Stock'] > 0).sum())}** article(s) en stock · 🔴 **{int((t['Stock'] <= 0).sum())}** à zéro "
+                f"· 🟠 **{n_bas}** sous le seuil · 🚛 **{en_route}** BC enlevé(s) par la logistique, en route "
                 f"· 🚚 **{_nb_bc_attendus(ctx, mag)}** BC attendu(s) · 🔁 **{nt}** transfert(s) à recevoir")
     if st.session_state.get("mag_msg"):
         st.success(st.session_state.pop("mag_msg"))
-    vues = ["📥 Réception", "📤 Sortie", "📦 Mon stock", "📄 Fiches (IA)", "🔁 Transfert", "📋 Inventaire", "❓ Aide"]
-    v = st.segmented_control("Magasin", vues, default="📦 Mon stock", key=f"mag-vue-{mag}",
+    vues = ["📥 Réception", "📤 Sortie", "📦 Mon stock", "📊 Tableau de bord", "📄 Fiches (IA)", "🔁 Transfert",
+            "📋 Inventaire", "❓ Aide"]
+    v = st.segmented_control("Magasin", vues, default=None if f"mag-vue-{mag}" in st.session_state else "📦 Mon stock",
+                             key=f"mag-vue-{mag}",
                              label_visibility="collapsed") or "📦 Mon stock"
     if v == "📥 Réception":
         import bl
@@ -180,6 +190,9 @@ def onglet_magasin(ctx, magasin: str | None = None):
         _sorties(ctx, mag)
     elif v == "📦 Mon stock":
         _mon_stock(ctx, mag)
+    elif v == "📊 Tableau de bord":
+        import stock_pilotage as SP
+        SP.tableau_de_bord(ctx, mag)
     elif v == "🔁 Transfert":
         _transferts(ctx, mag)
     elif v == "📋 Inventaire":
@@ -215,16 +228,23 @@ def _mon_stock(ctx, mag):
     if q.strip():
         v = v.loc[(v["Désignation"].map(as_text) + " " + v["Référence"].map(as_text)).str.contains(q.strip(), case=False,
                                                                                                regex=False)]
-    v["Couverture (j)"] = [round(s / (c / 30), 0) if c > 0 and s > 0 else None for s, c in zip(v["Stock"], v["Sorties 30 j"])]
-    v["État"] = ["🔴 Rupture" if s <= 0 else ("🟠 Bas" if c and s / (c / 30) < 7 else "🟢") for s, c in
-                 zip(v["Stock"], v["Sorties 30 j"])]
+    import stock_pilotage as SP
+    e = SP.etat(ctx, mag).set_index("cle")
+    for c in ("Statut", "Seuil", "Couverture (j)", "Famille"):
+        v[c] = v["cle"].map(e[c])
+    fs = st.pills("Statut", SP.STATUTS, selection_mode="multi", key=f"mag-st-{mag}", label_visibility="collapsed")
+    if fs:
+        v = v.loc[v["Statut"].isin(fs)]
     v["Dernier mouvement"] = v["Dernier mouvement"].map(lambda x: fmt_date(x) if pd.notna(x) else "")
-    st.dataframe(v[["État", "Désignation", "Référence", "Stock", "Unité", "Sorties 30 j", "Couverture (j)",
-                    "Dernier mouvement", "Code Article"]].sort_values(["Désignation", "Référence"]),
+    st.dataframe(v[["Statut", "Désignation", "Référence", "Stock", "Seuil", "Unité", "Sorties 30 j", "Couverture (j)",
+                    "Famille", "Dernier mouvement", "Code Article"]].sort_values(["Désignation", "Référence"]),
                  hide_index=True, width="stretch",
                  column_config={"Stock": st.column_config.NumberColumn(format="%g"),
-                                "Sorties 30 j": st.column_config.NumberColumn(format="%g")})
-    st.caption("🟠 Bas = moins de 7 jours de consommation au rythme des 30 derniers jours.")
+                                "Seuil": st.column_config.NumberColumn(format="%g", help="Seuil de sécurité"),
+                                "Sorties 30 j": st.column_config.NumberColumn(format="%g"),
+                                "Couverture (j)": st.column_config.NumberColumn(format="%d j")})
+    st.caption("Seuil de sécurité fixé par famille d'articles (onglet Stocks › Seuils, administrateur). "
+               "🟠 Sous le seuil : à réapprovisionner — voir 📊 Tableau de bord.")
     with st.expander("Historique des mouvements"):
         m = mouvements(ctx)
         m = m.loc[m["Magasin"] == mag].sort_values("Créé le", ascending=False).head(300)
@@ -547,6 +567,21 @@ def _inventaire(ctx, mag):
 
 # =========================================================================== vue Stocks (admin, direction, acheteur)
 def vue_stocks(ctx):
+    import stock_pilotage as SP
+    n = SP.nb_a_traiter(ctx)
+    vues = ["📊 Tableau de bord", "📦 Stock détaillé", "🛡️ Seuils de sécurité"]
+    v = st.segmented_control("Stocks", vues, default=None if "stk-vue" in st.session_state else vues[0],
+                             key="stk-vue", label_visibility="collapsed") or vues[0]
+    if v == vues[0]:
+        SP.tableau_de_bord(ctx)
+    elif v == vues[2]:
+        SP.vue_seuils(ctx, ctx.user["Rôle"] == "Admin")
+    else:
+        _stock_detaille(ctx)
+
+
+def _stock_detaille(ctx):
+    import stock_pilotage as SP
     noms = ctx.refs()["chantiers"]
     t = stock(ctx)
     m = mouvements(ctx)
@@ -558,10 +593,8 @@ def vue_stocks(ctx):
                        else noms.get(c, c), key="stk-mag")
     v = t if sel == "Tous" else t.loc[t["Magasin"] == sel]
     if len(v):
-        v = v.copy()
-        v["PU moyen"] = [_valeur_unitaire(ctx, c, d, r, u) for c, d, r, u in
-                         zip(v["Code Article"], v["Désignation"], v["Référence"], v["Unité"])]
-        v["Valeur (F)"] = (v["Stock"].clip(lower=0) * v["PU moyen"]).round(0)
+        e = SP.etat(ctx, None if sel == "Tous" else sel)
+        v = e
         k = st.columns(4)
         k[0].metric("Valeur du stock", f"{fmt_montant(v['Valeur (F)'].sum())} F")
         k[1].metric("Articles en stock", int((v["Stock"] > 0).sum()))
@@ -572,13 +605,20 @@ def vue_stocks(ctx):
         if q.strip():
             v = v.loc[(v["Désignation"].map(as_text) + " " + v["Référence"].map(as_text)).str.contains(q.strip(), case=False,
                                                                                                    regex=False)]
+        fs = st.pills("Statut", SP.STATUTS, selection_mode="multi", key="stk-st", label_visibility="collapsed")
+        if fs:
+            v = v.loc[v["Statut"].isin(fs)]
         st.dataframe(v.assign(Magasin=v["Magasin"].map(lambda c: noms.get(c, c)),
                               **{"Dernier mouvement": v["Dernier mouvement"].map(lambda x: fmt_date(x) if pd.notna(x) else "")})
-                     [["Magasin", "Désignation", "Référence", "Stock", "Unité", "Sorties 30 j", "PU moyen", "Valeur (F)",
-                       "Dernier mouvement", "Code Article"]].sort_values(["Magasin", "Désignation"]),
+                     [["Statut", "Magasin", "Famille", "Désignation", "Référence", "Stock", "Seuil", "Unité",
+                       "Couverture (j)", "Sorties 30 j", "PU moyen", "Valeur (F)", "Dernier mouvement", "Règle",
+                       "Code Article"]].sort_values(["Magasin", "Désignation"]),
                      hide_index=True, width="stretch",
-                     column_config={"Valeur (F)": st.column_config.NumberColumn(format="%.0f"),
-                                    "PU moyen": st.column_config.NumberColumn(format="%.0f")})
+                     column_config={"Valeur (F)": st.column_config.NumberColumn(format="localized"),
+                                    "PU moyen": st.column_config.NumberColumn(format="localized"),
+                                    "Stock": st.column_config.NumberColumn(format="%g"),
+                                    "Seuil": st.column_config.NumberColumn(format="%g", help="Seuil de sécurité"),
+                                    "Couverture (j)": st.column_config.NumberColumn(format="%d j")})
     if len(m):
         mm = m if sel == "Tous" else m.loc[m["Magasin"] == sel]
         d90 = pd.Timestamp(date.today() - timedelta(days=90))

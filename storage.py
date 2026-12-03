@@ -1,6 +1,7 @@
-"""Stockage des données : Google Sheet (production) ou fichier Excel local (test / secours).
+"""Stockage des données : PostgreSQL (production), Google Sheet (ancienne base, puis copie de sauvegarde)
+ou fichier Excel local (test / secours).
 
-Les deux backends exposent la même interface :
+Les trois backends exposent la même interface :
     read(table) -> DataFrame
     append(table, rows: list[dict])
     update(table, key_col, key, values: dict)
@@ -24,8 +25,8 @@ def _frame(rows: list[list], header: list[str], table: str) -> pd.DataFrame:
     df = df.fillna("")
     # lignes complètement vides (fréquentes en fin de feuille) écartées
     if len(df):
-        vide = df.astype(str).apply(lambda r: "".join(r).strip(), axis=1) == ""
-        df = df.loc[~vide.astype(bool)]
+        plein = (df.astype(str).apply(lambda col: col.str.strip()) != "").any(axis=1)  # vectorisé (rapide)
+        df = df.loc[plein]
     return df.reset_index(drop=True)
 
 
@@ -35,6 +36,8 @@ def _clean(v):
         return ""
     if isinstance(v, bool):
         return "TRUE" if v else "FALSE"
+    if isinstance(v, float) and (v != v or v in (float("inf"), float("-inf"))):
+        return ""  # NaN / infini : case vide
     if isinstance(v, (int, float)):
         return v
     if hasattr(v, "isoformat"):
@@ -187,6 +190,220 @@ class GoogleSheetStore:
                 a1 = gspread.utils.rowcol_to_a1(row, header.index(col) + 1)
                 batch.append({"range": a1, "values": [[_clean(val)]]})
         _retry(ws.batch_update, batch)
+
+
+def _gs_ecrire_tout(self, donnees: dict[str, pd.DataFrame], entetes: dict[str, list[str]] | None = None):
+    """Copie complète de plusieurs onglets en 3 appels Google (agrandissement, effacement, écriture) :
+    sauvegarde de la base PostgreSQL dans le Google Sheet. Rien n'est écrit si un appel échoue avant."""
+    import gspread
+
+    entetes = entetes or {}
+    tables = [t for t in donnees if t in self._ws]
+    reqs, data = [], []
+    for t in tables:
+        header = list(dict.fromkeys(list(self._headers.get(t, [])) + list(entetes.get(t, [])) + TABLES.get(t, [])))
+        df = donnees[t]
+        lignes = [[_clean(r.get(c, "")) for c in header] for r in df.to_dict("records")]
+        ws = self._ws[t]
+        besoin_l, besoin_c = len(lignes) + 2, len(header)
+        if ws.row_count < besoin_l or ws.col_count < besoin_c:
+            reqs.append({"updateSheetProperties": {
+                "properties": {"sheetId": ws.id, "gridProperties": {"rowCount": max(ws.row_count, besoin_l),
+                                                                    "columnCount": max(ws.col_count, besoin_c)}},
+                "fields": "gridProperties(rowCount,columnCount)"}})
+        data.append({"range": self._rng(t, "A1"), "values": [header] + lignes})
+        self._headers[t] = header
+    if reqs:
+        _retry(self.sh.batch_update, {"requests": reqs})
+    _retry(self.sh.values_batch_clear, body={"ranges": [self._rng(t, "A2:ZZ") for t in tables]})
+    import json
+    paquet, taille = [], 0
+    for d in data:  # envois d'environ 4 Mo (limite de taille des requêtes Google)
+        n = len(json.dumps(d["values"], default=str))
+        if paquet and taille + n > 4_000_000:
+            _retry(self.sh.values_batch_update, {"valueInputOption": "RAW", "data": paquet})
+            paquet, taille = [], 0
+        paquet.append(d)
+        taille += n
+    if paquet:
+        _retry(self.sh.values_batch_update, {"valueInputOption": "RAW", "data": paquet})
+    self._ws = {ws.title: ws for ws in _retry(self.sh.worksheets)}  # tailles de grille à jour
+    return len(tables)
+
+
+GoogleSheetStore.ecrire_tout = _gs_ecrire_tout
+
+
+class PostgresStore:
+    """Backend PostgreSQL. Une table par onglet ; chaque ligne est gardée en JSONB, avec les mêmes valeurs que dans
+    le Google Sheet (nombres en nombres, texte en texte) : le reste de l'application ne voit aucune différence.
+    Des vues « v_<onglet> » à colonnes lisibles sont créées pour les requêtes SQL et les outils de BI."""
+
+    def __init__(self, url: str):
+        from psycopg_pool import ConnectionPool
+
+        # prepare_threshold=None : compatible avec les poolers de connexions (PgBouncer / Supavisor)
+        self.pool = ConnectionPool(url, min_size=1, max_size=8, open=True, timeout=30,
+                                   kwargs={"prepare_threshold": None, "connect_timeout": 15},
+                                   check=ConnectionPool.check_connection)
+        self._headers: dict[str, list[str]] = {}
+        self._index: set = set()
+        self.actif = False
+        self.ensure_schema()
+
+    @staticmethod
+    def _t(table: str):
+        from psycopg import sql
+        return sql.Identifier(table)
+
+    # ---------------------------------------------------------------- schéma et métadonnées
+    def ensure_schema(self):
+        from psycopg import sql
+        from psycopg.types.json import Jsonb
+
+        with self.pool.connection() as cx, cx.cursor() as cur:
+            cur.execute("CREATE TABLE IF NOT EXISTS _meta (cle text PRIMARY KEY, valeur jsonb, "
+                        "maj timestamptz DEFAULT now())")
+            cur.execute("SELECT cle, valeur FROM _meta")
+            meta = dict(cur.fetchall())
+            for table, cols in TABLES.items():
+                cur.execute(sql.SQL("CREATE TABLE IF NOT EXISTS {} (_rid bigserial PRIMARY KEY, "
+                                    "data jsonb NOT NULL DEFAULT '{{}}'::jsonb)").format(self._t(table)))
+                header = list(meta.get("entete:" + table) or [])
+                manque = [c for c in cols if c not in header]
+                if manque or not header:
+                    header = header + manque
+                    cur.execute("INSERT INTO _meta (cle, valeur) VALUES (%s, %s) ON CONFLICT (cle) DO UPDATE "
+                                "SET valeur = EXCLUDED.valeur, maj = now()", ("entete:" + table, Jsonb(header)))
+                    self._vue(cur, table, header)
+                self._headers[table] = header
+            self.actif = bool(meta.get("base_active"))
+
+    def _vue(self, cur, table: str, header: list[str]):
+        """Vue lisible pour les requêtes SQL : une colonne texte par champ."""
+        from psycopg import sql
+        cols = sql.SQL(", ").join(sql.SQL("data->>{} AS {}").format(sql.Literal(c), sql.Identifier(c[:63]))
+                                  for c in dict.fromkeys(header))
+        cur.execute(sql.SQL("DROP VIEW IF EXISTS {}").format(sql.Identifier("v_" + table.lower())))
+        cur.execute(sql.SQL("CREATE VIEW {} AS SELECT _rid, {} FROM {}").format(
+            sql.Identifier("v_" + table.lower()), cols, self._t(table)))
+
+    def meta(self, cle: str, defaut=None):
+        with self.pool.connection() as cx:
+            r = cx.execute("SELECT valeur FROM _meta WHERE cle = %s", (cle,)).fetchone()
+        return defaut if r is None else r[0]
+
+    def set_meta(self, cle: str, valeur):
+        from psycopg.types.json import Jsonb
+        with self.pool.connection() as cx:
+            cx.execute("INSERT INTO _meta (cle, valeur) VALUES (%s, %s) ON CONFLICT (cle) DO UPDATE "
+                       "SET valeur = EXCLUDED.valeur, maj = now()", (cle, Jsonb(valeur)))
+        if cle == "base_active":
+            self.actif = bool(valeur)
+
+    def compter(self) -> dict[str, int]:
+        from psycopg import sql
+        q = sql.SQL(" UNION ALL ").join(sql.SQL("SELECT {}, count(*) FROM {}").format(sql.Literal(t), self._t(t))
+                                        for t in TABLES)
+        with self.pool.connection() as cx:
+            return dict(cx.execute(q).fetchall())
+
+    # ---------------------------------------------------------------- lecture
+    def read_all(self, tables=None) -> dict[str, pd.DataFrame]:
+        """Les onglets demandés en UNE requête (un seul aller-retour réseau)."""
+        from psycopg import sql
+        tables = [t for t in (tables or TABLES) if t in TABLES]
+        if not tables:
+            return {}
+        q = sql.SQL(" UNION ALL ").join(
+            sql.SQL("SELECT {}, COALESCE((SELECT json_agg(data ORDER BY _rid) FROM {}), '[]'::json)")
+            .format(sql.Literal(t), self._t(t)) for t in tables)
+        with self.pool.connection() as cx:
+            res = dict(cx.execute(q).fetchall())
+        out = {}
+        for t in tables:
+            lignes = res.get(t) or []
+            header = list(self._headers.get(t) or TABLES[t])
+            extra = {k for r in lignes for k in r} - set(header) if lignes else set()
+            header += sorted(extra)
+            rows = [[r.get(c, "") if r.get(c) is not None else "" for c in header] for r in lignes]
+            out[t] = _frame(rows, header, t)
+        return out
+
+    def read(self, table: str) -> pd.DataFrame:
+        return self.read_all([table])[table]
+
+    # ---------------------------------------------------------------- écriture
+    def _ligne(self, table: str, r: dict) -> dict:
+        return {c: _clean(r.get(c, "")) for c in self._headers[table]}
+
+    def _inserer(self, cur, table: str, rows: list[dict]):
+        from psycopg import sql
+        from psycopg.types.json import Jsonb
+        with cur.copy(sql.SQL("COPY {} (data) FROM STDIN").format(self._t(table))) as cp:
+            for r in rows:
+                cp.write_row((Jsonb(self._ligne(table, r)),))
+
+    def append(self, table: str, rows: list[dict]):
+        if not rows:
+            return
+        with self.pool.connection() as cx, cx.cursor() as cur:
+            self._inserer(cur, table, rows)
+
+    def _indexer(self, cur, table: str, key_col: str):
+        """Index sur la colonne clé (ID_DA, Code_Parc…) créé à la première mise à jour : recherche instantanée."""
+        import hashlib
+        from psycopg import sql
+        if (table, key_col) in self._index:
+            return
+        nom = "ix_" + hashlib.md5(f"{table}.{key_col}".encode()).hexdigest()[:16]
+        cur.execute(sql.SQL("CREATE INDEX IF NOT EXISTS {} ON {} ((data->>{}))").format(
+            sql.Identifier(nom), self._t(table), sql.Literal(key_col)))
+        self._index.add((table, key_col))
+
+    def update(self, table: str, key_col: str, key: str, values: dict):
+        self.update_many(table, key_col, {key: values})
+
+    def update_many(self, table: str, key_col: str, changes: dict[str, dict]):
+        """Toutes les lignes en une transaction : si une clé est introuvable, rien n'est écrit (KeyError)."""
+        if not changes:
+            return
+        from psycopg import sql
+        from psycopg.types.json import Jsonb
+        q = sql.SQL("UPDATE {t} SET data = data || %s WHERE _rid = (SELECT _rid FROM {t} WHERE data->>{k} = %s "
+                    "ORDER BY _rid LIMIT 1)").format(t=self._t(table), k=sql.Literal(key_col))
+        with self.pool.connection() as cx:
+            with cx.cursor() as cur:
+                self._indexer(cur, table, key_col)
+            with cx.transaction(), cx.cursor() as cur:
+                for key, values in changes.items():
+                    cur.execute(q, (Jsonb({c: _clean(v) for c, v in values.items()}), str(key)))
+                    if cur.rowcount == 0:
+                        raise KeyError(f"{key} introuvable dans {table}")
+
+    def rewrite(self, table: str, df: pd.DataFrame):
+        """Remplace toutes les lignes de la table (archivage annuel), en une transaction."""
+        from psycopg import sql
+        with self.pool.connection() as cx, cx.transaction(), cx.cursor() as cur:
+            cur.execute(sql.SQL("DELETE FROM {}").format(self._t(table)))
+            self._inserer(cur, table, df.to_dict("records"))
+
+    def importer(self, donnees: dict[str, pd.DataFrame], entetes: dict[str, list[str]] | None = None):
+        """Copie intégrale (migration depuis le Google Sheet) en UNE transaction : tout ou rien."""
+        from psycopg import sql
+        from psycopg.types.json import Jsonb
+        entetes = entetes or {}
+        with self.pool.connection() as cx, cx.transaction(), cx.cursor() as cur:
+            for t, df in donnees.items():
+                if t not in TABLES:
+                    continue
+                header = list(dict.fromkeys(list(entetes.get(t) or []) + list(df.columns) + TABLES[t]))
+                self._headers[t] = header
+                cur.execute("INSERT INTO _meta (cle, valeur) VALUES (%s, %s) ON CONFLICT (cle) DO UPDATE "
+                            "SET valeur = EXCLUDED.valeur, maj = now()", ("entete:" + t, Jsonb(header)))
+                self._vue(cur, t, header)
+                cur.execute(sql.SQL("DELETE FROM {}").format(self._t(t)))
+                self._inserer(cur, t, df.to_dict("records"))
 
 
 class ExcelStore:
