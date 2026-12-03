@@ -5,3 +5,15 @@ backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F4F4F4"
 textColor = "#1F1F1F"
 font = "sans serif"
+
+[secrets]
+# secrets.toml : dossier .streamlit de l'app (Streamlit Cloud, PC) ou « Secret File » de l'hébergeur (Render)
+files = ["~/.streamlit/secrets.toml", ".streamlit/secrets.toml", "/etc/secrets/secrets.toml"]
+
+[server]
+headless = true
+enableXsrfProtection = true
+maxUploadSize = 50
+
+[browser]
+gatherUsageStats = false
