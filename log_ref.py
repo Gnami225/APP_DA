@@ -78,12 +78,12 @@ def categories_defaut() -> list[dict]:
                     "Puissance type (kW)": kw, "Conso théorique": conso_heure(kw, charge) if kw else 0,
                     "Unité conso": "L/h" if unite == "h" else "—", "Source conso": (
                         f"{TYPE_CATEGORIE} : {kw} kW × {int(charge * 100)} % — {SOURCE_METHODE}" if kw else
-                        "Sans moteur"), "Unité tarif": tarif, "Tarif de base (F)": "", "Coût fixe / jour (F)": "",
+                        "Sans moteur"), "Unité tarif": tarif, "Tarif de base (F)": tarif_ref(nom, tarif) or "", "Coût fixe / jour (F)": "",
                     "Actif": "TRUE"})
     for nom, fam, l100, src in _K:
         out.append({"Catégorie": nom, "Famille": fam, "Unité compteur": "km", "Facteur de charge": "",
                     "Puissance type (kW)": "", "Conso théorique": l100, "Unité conso": "L/100 km",
-                    "Source conso": src or TYPE_CATEGORIE, "Unité tarif": "Jour", "Tarif de base (F)": "",
+                    "Source conso": src or TYPE_CATEGORIE, "Unité tarif": "Jour", "Tarif de base (F)": tarif_ref(nom, "Jour") or "",
                     "Coût fixe / jour (F)": "", "Actif": "TRUE"})
     return out
 
@@ -124,3 +124,82 @@ def modele_connu(texte: str):
         if re.search(motif, t):
             return kw, src
     return None
+
+
+# Tarifs internes de base : prix de location relevés sur le marché ivoirien (Abidjan, 2026), machine seule,
+# carburant non inclus. Valeur retenue = milieu de la fourchette observée. Engins facturés à l'heure de marche :
+# prix journée (8 h) ÷ 8, arrondi à 500 F.
+SOURCE_TARIF = "Prix de location marché Abidjan 2026 (carburant non inclus)"
+TARIFS_REF = {
+    # catégorie: (prix marché F/jour, fourchette et sources)
+    "BULLDOZER": (300000, "250 000–350 000 F/j : D6R 250 000, D7G 265 000–280 000, D6N 350 000 HT (ngptpci.com, batirici, abidjansolution)"),
+    "CHARGEUSE": (200000, "150 000–270 000 F/j : 950C 150 000, 966 170 000, 950G 200 000, chargeuse sur pneus 270 000 HT"),
+    "MINI-CHARGEUSE": (90000, "70 000–120 000 F/j (mini-engins, blog Jumli CI)"),
+    "PELLE": (280000, "240 000–340 000 F/j : 320 250 000, 325 250 000, EC210/EC300 240 000 HT, DX340 340 000 (toutaloue, forjeron, machini, ngptpci)"),
+    "GRADER": (250000, "150 000–350 000 F/j : 120B 150 000, 140H 200 000–220 000, Liugong 4286D 350 000 HT"),
+    "COMPACTEUR": (180000, "150 000–200 000 F/j : Bomag BM213 180 000 carburant non inclus (ivoirebulldozers.ci), 160 000–200 000 (toutaloue)"),
+    "COMPACTEUR MANUEL": (40000, "30 000–90 000 F/j : plaque vibrante 42 200 (forjeron), plaque/pilonneuse 30 000, sauteuse 90 000"),
+    "FINISHER": (650000, "Finisseur Bomag 650 000 F/j (machini.ci) ; 1 200 000 F/j au Bénin"),
+    "RECYCLEUSE": (1000000, "Estimation : aucun loueur ivoirien publié (fraiseuse 2 000 000 F/j au Bénin) — à confirmer"),
+    "TRACTOPELLE": (160000, "150 000–170 000 F/j (toutaloue, abidjansolution, ngptpci 170 000 HT)"),
+    "CHARIOT TÉLESCOPIQUE": (165000, "Manitou 165 000 F/j (batirici)"),
+    "GRUE": (320000, "Grue mobile 30 t Terex RC30 315 800 F/j (forjeron.ci)"),
+    "POMPE À BÉTON": (250000, "Estimation (aucun prix publié en CI) — à confirmer"),
+    "BÉTONNIÈRE": (65000, "65 000 F/j (abidjansolution)"),
+    "GROUPE ÉLECTROGÈNE": (130000, "100 kVA 130 000 F/j (loozap) ; petits groupes 15 000–25 000 F/j"),
+    "COMPRESSEUR": (75000, "Estimation (aucun prix publié en CI) — à confirmer"),
+    "TOUR D'ÉCLAIRAGE": (30000, "Estimation — à confirmer"),
+    "CITERNE / REMORQUE": (30000, "Estimation (remorque sans moteur) — à confirmer"),
+    "BENNE 10 ROUES": (120000, "100 000–150 000 F/j : 100 000 et 150 000 (toutaloue), 120 000 Abidjan / 140 000 intérieur (abidjansolution), 75 000–110 000 (monbolide)"),
+    "BENNE 12 ROUES": (140000, "110 000–150 000 F/j (toutaloue)"),
+    "BENNE 16 ROUES": (180000, "Benne 20–40 t : 120 000–200 000 F/j (monbolide 2026)"),
+    "CAMION TOUPIE": (200000, "Estimation (aucun prix publié en CI) — à confirmer"),
+    "CAMION GRUE": (200000, "Estimation (aucun prix publié en CI) — à confirmer"),
+    "CAMION RAVITAILLEUR": (160000, "Camion citerne 160 000 F/j (toutaloue)"),
+    "CITERNE À EAU": (160000, "Citerne d'eau 160 000 F/j (toutaloue)"),
+    "VÉHICULE USAGE SPÉCIAL": (150000, "Estimation — à confirmer"),
+    "PORTE-CHARS": (250000, "Estimation (poids lourd jusqu'à 250 000 F/j, monbolide) — à confirmer"),
+    "TRACTEUR ROUTIER": (200000, "Poids lourd 120 000–250 000 F/j (monbolide 2026)"),
+    "PLATEAU": (150000, "Estimation camion plateau — à confirmer"),
+    "CAMIONNETTE": (45000, "Utilitaire 3,5 t 35 000–55 000 F/j (monbolide 2026)"),
+    "PICK-UP": (45000, "Pick-up 45 000 F/j HT (ngptpci.com)"),
+    "FOURGONNETTE": (40000, "Fourgon 35 000–45 000 F/j (batirici, monbolide)"),
+    "VÉHICULE LÉGER": (35000, "Voiture 35 000 F/j HT (ngptpci.com)"),
+}
+
+
+def _sans_accent(s: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode().upper()
+    return " ".join(s.replace("-", " ").replace("/", " ").split()).rstrip("S")
+
+
+def _ref_proche(categorie: str):
+    """Référence de prix de la catégorie, tolérante aux accents, pluriels et petites variantes d'écriture."""
+    nom = str(categorie or "").strip().upper()
+    if nom in TARIFS_REF:
+        return TARIFS_REF[nom]
+    alias = {"NIVELEUSE": "GRADER", "PELLETEUSE": "PELLE", "PELLE HYDRAULIQUE": "PELLE", "DOZER": "BULLDOZER",
+             "BULL": "BULLDOZER", "ROULEAU": "COMPACTEUR", "ROULEAU COMPACTEUR": "COMPACTEUR",
+             "CAMION BENNE": "BENNE 10 ROUES", "BENNE": "BENNE 10 ROUES", "CHARGEUR": "CHARGEUSE",
+             "FINISSEUR": "FINISHER", "MANITOU": "CHARIOT TÉLESCOPIQUE", "VOITURE": "VÉHICULE LÉGER",
+             "4X4": "VÉHICULE LÉGER", "GROUPE ELECTROGENE": "GROUPE ÉLECTROGÈNE", "TOUPIE": "CAMION TOUPIE",
+             "MALAXEUR": "CAMION TOUPIE", "CAMION CITERNE": "CAMION RAVITAILLEUR", "PORTE CHAR": "PORTE-CHARS",
+             "SEMI REMORQUE": "TRACTEUR ROUTIER", "TRACTEUR": "TRACTEUR ROUTIER", "FOURGON": "FOURGONNETTE"}
+    a = _sans_accent(nom)
+    for k, cible in alias.items():
+        if a == _sans_accent(k):
+            return TARIFS_REF[cible]
+    import difflib
+    index = {_sans_accent(k): v for k, v in TARIFS_REF.items()}
+    m = difflib.get_close_matches(_sans_accent(nom), list(index), n=1, cutoff=0.8)
+    return index[m[0]] if m else None
+
+
+def tarif_ref(categorie: str, unite_tarif: str):
+    """Tarif interne de référence pour l'unité de facturation de la catégorie, ou None."""
+    r = _ref_proche(categorie)
+    if not r:
+        return None
+    jour = r[0]
+    return {"Heure": round(jour / 8 / 500) * 500, "Jour": jour}.get(unite_tarif or "Jour")

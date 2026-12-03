@@ -60,6 +60,35 @@ def categories(ctx) -> pd.DataFrame:
         ctx.get_store().append("LOG_CATEGORIES", log_ref.categories_defaut())
         ctx.refresh()
         c = pd.DataFrame(log_ref.categories_defaut())
+    elif len(c) and not st.session_state.get("log-tarifs-ecrits"):
+        # tarifs de référence écrits une fois pour toutes dans le Sheet (cases vides uniquement)
+        st.session_state["log-tarifs-ecrits"] = True
+        a_ecrire = {}
+        for r in c.to_dict("records"):
+            if _f(r.get("Tarif de base (F)")) is None:
+                t = log_ref.tarif_ref(r.get("Catégorie"), as_text(r.get("Unité tarif")) or "Jour")
+                if t:
+                    a_ecrire[as_text(r["Catégorie"])] = {"Tarif de base (F)": t}
+        if a_ecrire:
+            try:
+                ctx.get_store().update_many("LOG_CATEGORIES", "Catégorie", a_ecrire)
+                ctx.refresh()
+                c = ctx.load("LOG_CATEGORIES")
+            except Exception:  # écriture impossible : la référence s'applique quand même à l'affichage
+                pass
+    return _avec_tarifs_ref(c)
+
+
+def _avec_tarifs_ref(c: pd.DataFrame) -> pd.DataFrame:
+    """Tarif de base vide = tarif de référence du marché (log_ref.TARIFS_REF) pour l'unité de la catégorie."""
+    if not len(c) or "Tarif de base (F)" not in c.columns:
+        return c
+    c = c.copy()
+    vide = c["Tarif de base (F)"].map(lambda x: _f(x) is None)
+    if vide.any():
+        c["Tarif de base (F)"] = c["Tarif de base (F)"].astype(object)
+        c.loc[vide, "Tarif de base (F)"] = [log_ref.tarif_ref(k, as_text(u) or "Jour") or ""
+                                            for k, u in zip(c.loc[vide, "Catégorie"], c.loc[vide, "Unité tarif"])]
     return c
 
 
@@ -1267,7 +1296,8 @@ def _anciens_codes(ctx, admin: bool):
     t = pd.DataFrame({"Ancien code": anciens["Code_Parc"].map(as_text),
                       "Désignation": anciens["Désignation engin"].map(as_text)})
     t["Code probable du parc"] = t["Ancien code"].map(lambda c: _code_probable(c, connus))
-    with st.expander(f"⚠️ {len(t)} ancien(s) code(s) sans catégorie (doublons probables) : à désactiver", expanded=True):
+    with st.expander(f"⚠️ {len(t)} ancien(s) code(s) sans catégorie (doublons probables) : à désactiver",
+                     expanded=bool(connus)):
         st.caption("Ces codes étaient dans l'onglet PARC avant l'import du parc logistique (ex. BE10001 pour BE1001). "
                    "Ils sont écartés de la saisie du jour. Désactivez-les : ils restent dans l'historique (rien "
                    "n'est supprimé) mais ne sont plus proposés nulle part.")
@@ -1284,12 +1314,15 @@ def _anciens_codes(ctx, admin: bool):
 
 
 def _editer_parc(ctx, admin: bool):
-    _anciens_codes(ctx, admin)
     chs = _chantiers(ctx)
     cats = [as_text(c) for c in categories(ctx)["Catégorie"] if as_text(c)]
     p = ctx.load("PARC").copy()
+    _proposer_parc_reference(ctx, p, admin)
+    _anciens_codes(ctx, admin)
+    # les anciens codes sans catégorie sont traités dans l'encadré ci-dessus : hors du tableau
+    p = p.loc[p["Catégorie"].map(as_text) != ""]
     if not len(p):
-        st.info("Parc vide : importez-le (onglet « Importer le parc »).")
+        st.info("Aucun équipement du parc logistique pour l'instant : chargez le parc ci-dessus.")
     cols = ["Code_Parc", "Catégorie", "Désignation engin", "Marque / Modèle", "Immatriculation", "Chantier",
             "Conducteur habituel", "Unité compteur", "Conso théorique", "Source conso", "Tarif interne (F)",
             "Unité tarif", "Coût fixe / jour (F)", "Actif", "Observations"]
@@ -1396,16 +1429,26 @@ def _editer_categories(ctx, admin: bool):
     for k in ("Catégorie", "Famille", "Unité compteur", "Unité conso", "Unité tarif", "Source conso"):
         v[k] = v[k].map(as_text)
     v["Actif"] = v["Actif"].map(_actif)
+    v["Prix marché (F/jour)"] = v["Catégorie"].map(lambda k: (log_ref._ref_proche(k) or (None,))[0])
+    v["Source du tarif"] = v["Catégorie"].map(lambda k: (log_ref._ref_proche(k) or (None, ""))[1])
     manque = v.loc[v["Actif"] & v["Tarif de base (F)"].isna(), "Catégorie"].tolist()
     if manque:
-        st.warning(f"{len(manque)} catégorie(s) sans tarif de base : leurs prestations ne sont pas valorisées"
-                   + (" (à renseigner ci-dessous)." if admin else " (à renseigner par l'administrateur)."))
+        st.warning(f"{len(manque)} catégorie(s) sans tarif de base : {', '.join(manque)}. Leurs prestations ne sont "
+                   "pas valorisées" + (" (à renseigner ci-dessous)." if admin else
+                                       " (à renseigner par l'administrateur)."))
     st.caption("Engins : conso théorique en L/h = puissance × facteur de charge × 220 g/kWh ÷ 835 g/L (recalculée "
                "si vous changez la puissance ou le facteur). Camions : L/100 km. Tarif de base = prix interne par "
                "unité de facturation (heure, jour, km ou forfait).")
+    st.info(f"Tarifs de base proposés : {log_ref.SOURCE_TARIF}. Valeur retenue = milieu de la fourchette observée ; "
+            "engins facturés à l'heure de marche = prix journée (8 h) ÷ 8. Les lignes « à confirmer » sont des "
+            "estimations faute de prix publié. Modifiez librement : votre valeur remplace la référence.", icon="💰")
     vv = st.session_state.get("logk-v", 0)
-    ed = st.data_editor(v, hide_index=True, width="stretch", key=f"logk-ed-{vv}",
-                        num_rows="dynamic" if admin else "fixed", disabled=not admin or ["Source conso"],
+    ordre = ["Catégorie", "Famille", "Unité tarif", "Tarif de base (F)", "Prix marché (F/jour)", "Source du tarif",
+             "Unité compteur", "Facteur de charge", "Puissance type (kW)", "Conso théorique", "Unité conso",
+             "Coût fixe / jour (F)", "Actif", "Source conso"]
+    ed = st.data_editor(v, hide_index=True, width="stretch", key=f"logk-ed-{vv}", column_order=ordre,
+                        num_rows="dynamic" if admin else "fixed",
+                        disabled=not admin or ["Source conso", "Prix marché (F/jour)", "Source du tarif"],
                         column_config={
                             "Famille": st.column_config.SelectboxColumn(options=log_ref.FAMILLES),
                             "Unité compteur": st.column_config.SelectboxColumn(options=log_ref.UNITES_COMPTEUR),
@@ -1413,8 +1456,13 @@ def _editer_categories(ctx, admin: bool):
                             "Unité tarif": st.column_config.SelectboxColumn(options=log_ref.UNITES_TARIF),
                             "Facteur de charge": st.column_config.NumberColumn(min_value=0.0, max_value=1.0,
                                                                                format="%.2f"),
-                            "Tarif de base (F)": st.column_config.NumberColumn(format="%.0f"),
-                            "Coût fixe / jour (F)": st.column_config.NumberColumn(format="%.0f"),
+                            "Tarif de base (F)": st.column_config.NumberColumn("Tarif interne (F)", format="localized",
+                                                                               help="Prix facturé par unité de "
+                                                                                    "tarif (heure de marche, jour…)"),
+                            "Coût fixe / jour (F)": st.column_config.NumberColumn(format="localized"),
+                            "Prix marché (F/jour)": st.column_config.NumberColumn("Marché Abidjan (F/jour)",
+                                                                                  format="localized"),
+                            "Source du tarif": st.column_config.TextColumn(width="large"),
                             "Actif": st.column_config.CheckboxColumn()})
     if not admin:
         return
@@ -1454,10 +1502,99 @@ def _editer_categories(ctx, admin: bool):
         st.rerun()
 
 
+_COLS_EXPORT_INV = {"Code": "Code_Parc", "Désignation": "Désignation engin", "Tarif interne (F) par unité":
+                    "Tarif interne (F)", "Conso théorique (L/h ou L/100 km)": "Conso théorique"}
+
+
+def _parc_excel(ctx) -> bytes:
+    """Parc complet (une ligne par équipement, toutes les caractéristiques) + catégories + chantiers."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.worksheet.datavalidation import DataValidation
+    from schema import TABLES
+    brut = ctx.load("PARC")
+    brut = brut.loc[brut["Catégorie"].map(as_text) != ""]
+    eff = parc(ctx).set_index("Code_Parc") if len(brut) else None
+    cats = categories(ctx)
+    chs = _chantiers(ctx)
+    wb = Workbook()
+    entete = PatternFill("solid", fgColor="F47230")
+    blanc = Font(bold=True, color="FFFFFF")
+
+    def feuille(ws, cols, lignes, larg=16):
+        ws.append(cols)
+        for c in ws[1]:
+            c.fill, c.font = entete, blanc
+            c.alignment = Alignment(wrap_text=True, vertical="center")
+        for r in lignes:
+            ws.append(r)
+        for i, _ in enumerate(cols, 1):
+            ws.column_dimensions[ws.cell(1, i).column_letter].width = larg
+        ws.freeze_panes = "B2"
+        ws.auto_filter.ref = ws.dimensions
+
+    ws = wb.active
+    ws.title = "PARC"
+    cols = TABLES["PARC"]
+    lignes = []
+    for r in brut.to_dict("records"):
+        e = eff.loc[as_text(r["Code_Parc"]).upper()] if eff is not None else {}
+        lig = []
+        for c in cols:
+            v = r.get(c)
+            if as_text(v) == "":  # valeurs effectives (catégorie) pour un fichier complet
+                v = {"Unité compteur": e.get("Unité"), "Conso théorique": e.get("Conso eff"),
+                     "Unité conso": e.get("Unité conso eff"), "Tarif interne (F)": e.get("Tarif eff") or None,
+                     "Unité tarif": e.get("Unité tarif eff"), "Famille": e.get("Famille eff"),
+                     "Actif": "TRUE"}.get(c, v)
+            lig.append(None if as_text(v) == "" else v)
+        lignes.append(lig)
+    feuille(ws, cols, lignes)
+    n = len(lignes) + 1
+    for c, opts in (("Chantier", "CHANTIERS!$A$2:$A$500"), ("Catégorie", "CATEGORIES!$A$2:$A$500"),
+                    ("Unité tarif", '"' + ",".join(log_ref.UNITES_TARIF) + '"'),
+                    ("Unité compteur", '"' + ",".join(log_ref.UNITES_COMPTEUR) + '"')):
+        lettre = ws.cell(1, cols.index(c) + 1).column_letter
+        dv = DataValidation(type="list", formula1=opts, allow_blank=True)
+        ws.add_data_validation(dv)
+        dv.add(f"{lettre}2:{lettre}{max(n, 2) + 300}")
+    for c in ("Tarif interne (F)", "Coût fixe / jour (F)"):
+        lettre = ws.cell(1, cols.index(c) + 1).column_letter
+        for cell in ws[lettre][1:]:
+            cell.number_format = "#,##0"
+    k = wb.create_sheet("CATEGORIES")
+    kcols = TABLES["LOG_CATEGORIES"]
+    feuille(k, kcols, [[None if as_text(r.get(c)) == "" else r.get(c) for c in kcols]
+                       for r in cats.to_dict("records")])
+    ch = wb.create_sheet("CHANTIERS")
+    feuille(ch, ["Code chantier", "Nom"], [[c, nm] for c, nm in chs.items()], larg=24)
+    lm = wb.create_sheet("LISEZ-MOI", 0)
+    for t in ["Parc logistique PWC — fichier complet (export de l'application)",
+              f"Exporté le {datetime.now():%d/%m/%Y %H:%M} — {len(lignes)} équipement(s).",
+              "Une ligne par équipement : catégorie, marque, immatriculation, chantier, compteur, conso théorique, "
+              "tarif interne et unité de tarif, coût fixe, conducteur.",
+              "Les cases vides ont été remplies avec la valeur de la catégorie (conso, tarif) pour que le fichier soit "
+              "complet. Modifiez ce que vous voulez, puis réimportez : Logistique › ⚙️ Parc & tarifs › Importer le parc.",
+              "Chantier : choisir dans la liste (code) ou taper le nom du chantier. Nouveaux équipements : ajoutez une "
+              "ligne avec un code nouveau.",
+              "À l'import : codes existants mis à jour (cases remplies uniquement), nouveaux codes ajoutés, rien n'est "
+              "supprimé. L'onglet CATEGORIES (administrateur) met aussi à jour les tarifs de base des catégories."]:
+        lm.append([t])
+    lm["A1"].font = Font(bold=True, size=13, color="F47230")
+    lm.column_dimensions["A"].width = 140
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue()
+
+
 def _importer_parc(ctx, admin: bool):
-    st.caption("Fichier Excel avec un onglet PARC (colonnes de l'application, comme le fichier PARC_LOGISTIQUE.xlsx "
-               "fourni) et, facultativement, un onglet CATEGORIES (administrateur). Les codes déjà présents sont mis "
-               "à jour, les nouveaux ajoutés ; rien n'est supprimé.")
+    st.markdown("**1. Télécharger le parc complet** — une ligne par équipement avec toutes ses caractéristiques "
+                "(catégorie, immatriculation, chantier, conso théorique, tarif…).")
+    st.download_button("📤 Télécharger le parc (Excel)", data=_parc_excel(ctx), key="logi-exp", type="secondary",
+                       file_name=f"PARC_PWC_{date.today():%Y%m%d}.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    st.markdown("**2. Compléter dans Excel puis réimporter** — chantiers, tarifs propres à un engin, nouveaux "
+                "équipements… Les codes existants sont mis à jour, les nouveaux ajoutés ; rien n'est supprimé.")
     f = st.file_uploader("Fichier du parc", type=["xlsx"], key="logi-f")
     if not f or not st.button("Importer", type="primary", key="logi-go"):
         return
@@ -1468,36 +1605,95 @@ def _importer_parc(ctx, admin: bool):
         st.error("Onglet PARC introuvable.")
         return
     feuille = feuille.astype(object).where(feuille.notna(), "")
-    cols = [c for c in TABLES["PARC"] if c in feuille.columns]
+    feuille.columns = [_COLS_EXPORT_INV.get(as_text(c), as_text(c)) for c in feuille.columns]
+    if "Chantier" in feuille.columns:  # code ou nom de chantier acceptés
+        chs = _chantiers(ctx)
+        par_nom = {n.upper(): c for c, n in chs.items()}
+        feuille["Chantier"] = feuille["Chantier"].map(
+            lambda x: as_text(x) if as_text(x) in chs else par_nom.get(as_text(x).upper(), as_text(x)))
     store = ctx.get_store()
+    with st.spinner("Import du parc…"):
+        n_nv, n_maj = _ecrire_parc(ctx, feuille.to_dict("records"))
+        n_cat = 0
+        k = next((xl[x] for x in xl if x.strip().upper() == "CATEGORIES"), None)
+        n_cat_maj = 0
+        if admin and k is not None:
+            k = k.astype(object).where(k.notna(), "")
+            deja = set(ctx.load("LOG_CATEGORIES")["Catégorie"].map(as_text))
+            ccols = [c for c in TABLES["LOG_CATEGORIES"] if c in k.columns]
+            nv, maj_k = [], {}
+            for r in k.to_dict("records"):
+                nom = as_text(r.get("Catégorie")).upper()
+                if not nom:
+                    continue
+                val = {c: r[c] for c in ccols if c != "Catégorie" and as_text(r[c]) != ""}
+                if nom in deja:
+                    if val:
+                        maj_k[nom] = val
+                else:
+                    nv.append({"Catégorie": nom, **{c: r[c] for c in ccols if c != "Catégorie"}})
+                    deja.add(nom)
+            if nv:
+                store.append("LOG_CATEGORIES", nv)
+                n_cat = len(nv)
+            if maj_k:
+                store.update_many("LOG_CATEGORIES", "Catégorie", maj_k)
+                n_cat_maj = len(maj_k)
+        ctx.refresh()
+    st.success(f"Parc importé : {n_nv} équipement(s) ajouté(s), {n_maj} mis à jour"
+               + (f" ; catégories : {n_cat} ajoutée(s), {n_cat_maj} mise(s) à jour." if n_cat or n_cat_maj else "."))
+
+
+def _ecrire_parc(ctx, lignes: list[dict]) -> tuple[int, int]:
+    """Ajoute les nouveaux codes et complète les codes existants (cases non vides) ; rien n'est supprimé."""
+    from schema import TABLES
+    store = ctx.get_store()
+    cols = [c for c in TABLES["PARC"] if any(c in r for r in lignes[:1])]
     existants = set(ctx.load("PARC")["Code_Parc"].map(lambda x: as_text(x).upper()))
     nouveaux, maj = [], {}
-    for r in feuille.to_dict("records"):
+    for r in lignes:
         code = as_text(r.get("Code_Parc")).upper()
         if not code:
             continue
-        val = {c: r[c] for c in cols if c != "Code_Parc"}
+        val = {c: r.get(c, "") for c in cols if c != "Code_Parc"}
         if code in existants:
             maj[code] = {k: x for k, x in val.items() if as_text(x) != ""}
         else:
             nouveaux.append({"Code_Parc": code, **val})
             existants.add(code)
-    with st.spinner("Import du parc…"):
-        for i in range(0, len(nouveaux), 200):
-            store.append("PARC", nouveaux[i:i + 200])
-        if maj:
-            store.update_many("PARC", "Code_Parc", {k: v for k, v in maj.items() if v})
-        n_cat = 0
-        k = next((xl[x] for x in xl if x.strip().upper() == "CATEGORIES"), None)
-        if admin and k is not None:
-            k = k.astype(object).where(k.notna(), "")
-            deja = set(categories(ctx)["Catégorie"].map(as_text))
-            ccols = [c for c in TABLES["LOG_CATEGORIES"] if c in k.columns]
-            nv = [{c: r[c] for c in ccols} for r in k.to_dict("records")
-                  if as_text(r.get("Catégorie")) and as_text(r.get("Catégorie")) not in deja]
-            if nv:
-                store.append("LOG_CATEGORIES", nv)
-                n_cat = len(nv)
-        ctx.refresh()
-    st.success(f"Parc importé : {len(nouveaux)} équipement(s) ajouté(s), {len(maj)} mis à jour"
-               + (f", {n_cat} catégorie(s) ajoutée(s)." if n_cat else "."))
+    for i in range(0, len(nouveaux), 200):
+        store.append("PARC", nouveaux[i:i + 200])
+    maj = {k: v for k, v in maj.items() if v}
+    if maj:
+        store.update_many("PARC", "Code_Parc", maj)
+    return len(nouveaux), len(maj)
+
+
+def _parc_reference() -> list[dict]:
+    import json
+    import os
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "parc_ref.json"), encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _proposer_parc_reference(ctx, p: pd.DataFrame, admin: bool):
+    """Parc logistique pas encore chargé : chargement en un clic du parc PWC (fichiers ENGINS et CAMION)."""
+    ref = _parc_reference()
+    deja = set(p.loc[p["Catégorie"].map(as_text) != "", "Code_Parc"].map(lambda x: as_text(x).upper()))
+    manquants = [r for r in ref if as_text(r["Code_Parc"]).upper() not in deja]
+    if len(manquants) < 10:
+        return
+    with st.container(border=True, key="carte-parc-ref"):
+        st.markdown(f"**📥 Parc logistique PWC à charger : {len(manquants)} équipement(s)**")
+        st.caption(f"Le parc de référence ({len(ref)} équipements, issus des fichiers ENGINS et CAMION) est prêt : "
+                   "catégorie, marque, immatriculation, unité de compteur, consommation théorique. Les codes "
+                   "existants sont complétés, rien n'est supprimé. Ensuite : affectez chaque équipement à son "
+                   "chantier dans le tableau.")
+        if (admin or ctx.user.get("Rôle") in ROLES_LOG) and st.button(
+                f"Charger les {len(manquants)} équipement(s)", type="primary", key="logp-ref"):
+            with st.spinner("Chargement du parc…"):
+                n_nv, n_maj = _ecrire_parc(ctx, manquants)
+                ctx.refresh()
+            st.session_state["logp-v"] = st.session_state.get("logp-v", 0) + 1
+            st.toast(f"Parc chargé : {n_nv} ajouté(s), {n_maj} complété(s).", icon="✅")
+            st.rerun()
