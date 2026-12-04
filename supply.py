@@ -163,6 +163,7 @@ def onglet_supply(ctx):
     a_all = stats.base(ctx)
     dmin = (a_all["date"].min().date() if len(a_all) else date.today() - timedelta(days=365))
     dmax = date.today()
+    dmin = min(dmin, dmax - timedelta(days=1))  # un curseur exige deux bornes différentes
     noms = sorted(set(ctx.refs()["chantiers"].values()))
     c1, c2 = st.columns([3, 2])
     per = c1.slider("Période", min_value=dmin, max_value=dmax, value=(max(dmin, dmax - timedelta(days=180)), dmax),

@@ -1207,7 +1207,8 @@ def _vue_tableau(ctx):
     if not len(j):
         st.info("Pas encore d'activité saisie.")
         return
-    dmin, dmax = j["d"].min().date(), max(j["d"].max().date(), date.today())
+    dmax = max(j["d"].max().date(), date.today())
+    dmin = min(j["d"].min().date(), dmax - timedelta(days=1))  # un curseur exige deux bornes différentes
     c1, c2, c3 = st.columns([2, 1, 1])
     per = c1.slider("Période", min_value=dmin, max_value=dmax, value=(max(dmin, dmax - timedelta(days=90)), dmax),
                     step=timedelta(days=1), format="DD/MM/YYYY", key="logt-per")

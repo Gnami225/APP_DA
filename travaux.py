@@ -58,14 +58,53 @@ def type_ligne(unite: str) -> str:
     return "Quantité"
 
 
-def lire_dqe(contenu: bytes) -> dict:
-    """Lit un DQE Excel. Renvoie {lignes, intitule, longueur, total_fichier, total_calcule, alertes}."""
-    import openpyxl
-    wb = openpyxl.load_workbook(io.BytesIO(contenu), data_only=True)
-    ws = next((w for w in wb.worksheets if any("DESIGNATION" in _plat(c) for r in w.iter_rows(max_row=40,
-                                                                                                values_only=True)
-                                                    for c in r if c)), wb.worksheets[0])
-    rows = [list(r) for r in ws.iter_rows(values_only=True)]
+FORMATS_DQE = ["xlsx", "xlsm", "xls", "ods", "csv", "pdf", "docx", "jpg", "jpeg", "png"]
+
+
+def _feuilles(nom: str, contenu: bytes) -> list[list[list]]:
+    """Tableaux du fichier (une liste de lignes par feuille / tableau), pour les formats lisibles sans IA."""
+    ext = nom.lower().rsplit(".", 1)[-1]
+    if ext in ("xlsx", "xlsm"):
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(contenu), data_only=True)
+        return [[list(r) for r in w.iter_rows(values_only=True)] for w in wb.worksheets]
+    if ext in ("xls", "ods"):
+        f = pd.read_excel(io.BytesIO(contenu), sheet_name=None, header=None, engine="xlrd" if ext == "xls" else "odf")
+        return [[[None if pd.isna(v) else v for v in r] for r in d.itertuples(index=False)] for d in f.values()]
+    if ext == "csv":
+        d = pd.read_csv(io.BytesIO(contenu), sep=None, engine="python", header=None, dtype=str, encoding_errors="ignore")
+        def num(v):
+            if v is None or (isinstance(v, float) and pd.isna(v)) or not str(v).strip():
+                return None
+            s = as_text(v).replace("\u202f", "").replace("\xa0", "").replace(" ", "").replace(",", ".")
+            if re.match(r"^-?\d+(\.\d+)?$", s):
+                return float(s)
+            return str(v).strip()
+        return [[[num(v) for v in r] for r in d.itertuples(index=False)]]
+    if ext == "docx":
+        import docx
+        doc = docx.Document(io.BytesIO(contenu))
+        rows = []
+        for tb in doc.tables:
+            for r in tb.rows:
+                vals = []
+                for c in r.cells:
+                    s = c.text.strip()
+                    x = s.replace("\u202f", "").replace("\xa0", "").replace(" ", "").replace(",", ".")
+                    try:
+                        vals.append(float(x) if x and re.match(r"^-?\d+(\.\d+)?$", x) else (s or None))
+                    except ValueError:
+                        vals.append(s or None)
+                rows.append(vals)
+        return [rows]
+    raise ValueError("format à lire avec l'IA")
+
+
+def lire_dqe(contenu: bytes, nom: str = "dqe.xlsx") -> dict:
+    """Lit un DQE (Excel, CSV, Word) sans IA. Renvoie {lignes, intitule, longueur, total_fichier, total_calcule,
+    alertes}. Lève une erreur si le tableau n'est pas reconnu (on passe alors par l'IA)."""
+    feuilles = _feuilles(nom, contenu)
+    rows = next((f for f in feuilles if any("DESIGNATION" in _plat(c) for r in f[:40] for c in r if c)), feuilles[0])
     # ligne d'en-tête : DESIGNATION + Unité + Quantité
     h = next((i for i, r in enumerate(rows[:60])
               if any("DESIGNATION" in _plat(c) for c in r if c) and any(_plat(c).startswith("UNIT") for c in r if c)
@@ -92,7 +131,7 @@ def lire_dqe(contenu: bytes) -> dict:
     total_fichier = None
     fin = False
     for r in rows[h + 1:]:
-        r = r + [None] * (len(entete) - len(r))
+        r = list(r) + [None] * (len(entete) - len(r))
         tout = " ".join(_plat(c) for c in r if c is not None)
         if not tout.strip():
             continue
@@ -140,6 +179,68 @@ def lire_dqe(contenu: bytes) -> dict:
         alertes.insert(0, f"Total recalculé {fmt_montant(total)} F ≠ total HT du fichier {fmt_montant(total_fichier)} F")
     return {"lignes": lignes, "intitule": intitule, "longueur": longueur, "total_fichier": total_fichier,
             "total_calcule": total, "alertes": alertes}
+
+
+_OUTIL_DQE = {"name": "dqe", "description": "Contenu du détail quantitatif et estimatif (DQE / BPU-DQE)",
+              "input_schema": {"type": "object", "properties": {
+                  "intitule": {"type": "string", "description": "intitulé des travaux / du projet"},
+                  "maitre_ouvrage": {"type": "string"}, "numero_marche": {"type": "string"},
+                  "longueur_ml": {"type": ["number", "null"], "description": "longueur de l'itinéraire en mètres"},
+                  "total_ht": {"type": ["number", "null"], "description": "TOTAL HT (HTVA) écrit dans le document"},
+                  "lignes": {"type": "array", "items": {"type": "object", "properties": {
+                      "section": {"type": "string", "description": "titre de la section / du chapitre, ex. "
+                                                                   "« SECTION 300: CHAUSSEE »"},
+                      "n_prix": {"type": "string", "description": "n° de prix ou de sous-prix (ex. 310c, 418b)"},
+                      "designation": {"type": "string", "description": "désignation complète ; pour un sous-prix, "
+                                                                       "« titre du prix — libellé du sous-prix »"},
+                      "unite": {"type": "string"}, "quantite": {"type": ["number", "null"]},
+                      "pu": {"type": ["number", "null"], "description": "prix unitaire HT"},
+                      "montant": {"type": ["number", "null"]}},
+                      "required": ["designation"]}}},
+                  "required": ["lignes"]}}
+
+
+def lire_dqe_ia(nom: str, contenu: bytes) -> dict:
+    """Lecture d'un DQE par l'IA : PDF, photo, scan, ou tableau Excel / Word de mise en page inhabituelle."""
+    import ia
+    if nom.lower().endswith(".docx"):
+        bloc = {"type": "text", "text": "Contenu du document Word :\n" + "\n".join(
+            " ; ".join(as_text(c) for c in r) for f in _feuilles(nom, contenu) for r in f)[:150000]}
+    elif nom.lower().endswith((".ods", ".xls")):
+        bloc = {"type": "text", "text": "Contenu du tableau :\n" + "\n".join(
+            " ; ".join(as_text(c) for c in r) for f in _feuilles(nom, contenu) for r in f)[:150000]}
+    else:
+        bloc = ia.bloc_fichier(nom, contenu, max_px=2400)
+    r = ia.structure(
+        "Tu es métreur d'une entreprise de BTP en Côte d'Ivoire. Tu lis un DQE (détail quantitatif et estimatif) "
+        "ou un BPU-DQE et tu recopies TOUTES les lignes de prix, dans l'ordre, sans en sauter ni en inventer : "
+        "section, n° de prix, désignation, unité, quantité, prix unitaire HT, montant. Ignore les sous-totaux, "
+        "le récapitulatif, la TVA et les totaux (mais donne le TOTAL HT dans total_ht). Un prix découpé en "
+        "sous-prix (a, b, c…) donne une ligne par sous-prix, avec « titre — libellé ». Quantités et prix tels "
+        "qu'écrits (nombres, sans espaces ni « F »). Lignes à quantité 0 incluses.",
+        [bloc, {"type": "text", "text": "Lis ce DQE."}], _OUTIL_DQE, max_tokens=32000)
+    lignes = []
+    section = ""
+    for x in r.get("lignes") or []:
+        section = as_text(x.get("section")) or section
+        q, p, m = to_num(x.get("quantite")), to_num(x.get("pu")), to_num(x.get("montant"))
+        if not p and q and m:
+            p = m / q
+        if not q and not p and m:  # forfait / provision donné en montant seul
+            q, p = 1.0, m
+        u = as_text(x.get("unite"))
+        lignes.append({"Ordre": len(lignes) + 1, "Section": section, "N° prix": as_text(x.get("n_prix")),
+                       "Désignation": " ".join(as_text(x.get("designation")).split()), "Unité": u, "Quantité": q,
+                       "PU HT": p, "Montant HT": round(q * p, 2), "Type": type_ligne(u), "Actif": "TRUE"})
+    total = round(sum(l["Montant HT"] for l in lignes), 2)
+    tf = to_num(r.get("total_ht")) or None
+    alertes = []
+    if tf and abs(total - tf) > max(1.0, 0.0005 * tf):
+        alertes.append(f"Total recalculé {fmt_montant(total)} F ≠ total HT lu dans le document {fmt_montant(tf)} F : "
+                       "vérifiez les lignes signalées avant d'enregistrer.")
+    return {"lignes": lignes, "intitule": as_text(r.get("intitule")), "longueur": r.get("longueur_ml"),
+            "total_fichier": tf, "total_calcule": total, "alertes": alertes, "par_ia": True,
+            "maitre_ouvrage": as_text(r.get("maitre_ouvrage")), "numero_marche": as_text(r.get("numero_marche"))}
 
 
 # =========================================================================== données
@@ -854,42 +955,90 @@ def vue_situations(ctx, ch: str):
 def vue_marche(ctx, ch: str):
     noms = ctx.refs()["chantiers"]
     m = marche(ctx, ch)
-    graphs.section("Importer le DQE", "Fichier Excel du détail quantitatif et estimatif (format PWC : N° prix, "
-                                      "désignation, unité, quantité, prix unitaire, montant).")
-    f = st.file_uploader("DQE (Excel)", type=["xlsx", "xlsm"], key=f"trv-dqe-{ch}")
+    graphs.section("Importer le DQE", "Excel (.xlsx, .xls), LibreOffice (.ods), CSV, Word, PDF ou photo / scan. "
+                                      "Les tableaux standards sont lus directement ; les autres documents sont lus "
+                                      "par l'IA, qui renseigne aussi l'intitulé, le maître d'ouvrage et le n° de "
+                                      "marché.")
+    f = st.file_uploader("DQE", type=FORMATS_DQE, key=f"trv-dqe-{ch}", label_visibility="collapsed")
     if f is not None:
-        try:
-            res = lire_dqe(f.getvalue())
-        except Exception as exc:  # noqa: BLE001
-            st.error(f"Lecture impossible : {exc}")
-            res = None
+        import ia
+        sig = (f.name, getattr(f, "size", 0))
+        if st.session_state.get(f"trv-dqe-sig-{ch}") != sig:  # nouveau fichier : lecture
+            st.session_state.pop(f"trv-dqe-res-{ch}", None)
+            res, err = None, ""
+            try:
+                res = lire_dqe(f.getvalue(), f.name)
+                if len(res["lignes"]) < 3 or res["alertes"][:1] and res["alertes"][0].startswith("Total recalculé"):
+                    err, res = "tableau incomplet ou total différent", None if ia.disponible() else res
+            except Exception as exc:  # noqa: BLE001
+                err = str(exc)
+            if res is None:
+                if ia.disponible():
+                    with st.spinner("Lecture du DQE par l'IA (1 à 2 minutes pour un gros document)…"):
+                        try:
+                            res = lire_dqe_ia(f.name, f.getvalue())
+                        except Exception as exc:  # noqa: BLE001
+                            st.error(f"Lecture par l'IA impossible : {exc}")
+                else:
+                    st.error(f"Lecture impossible ({err}) et IA non configurée : importez le DQE au format Excel.")
+            st.session_state[f"trv-dqe-sig-{ch}"] = sig
+            if res:
+                st.session_state[f"trv-dqe-res-{ch}"] = res
+        res = st.session_state.get(f"trv-dqe-res-{ch}")
         if res:
             lg = pd.DataFrame(res["lignes"])
-            actives = lg.loc[lg["Montant HT"] > 0]
-            ok_total = res["total_fichier"] is None or abs(res["total_calcule"] - res["total_fichier"]) <= 1
+            actives = lg.loc[lg["Montant HT"] > 0] if len(lg) else lg
+            ok_total = res["total_fichier"] is None or abs(res["total_calcule"] - res["total_fichier"]) <= max(
+                1.0, 0.0005 * (res["total_fichier"] or 0))
             graphs.kpis([{"label": "Prix lus", "valeur": str(len(lg)), "aide": f"dont {len(actives)} avec un montant"},
-                         {"label": "Sections", "valeur": str(lg["Section"].nunique())},
+                         {"label": "Lecture", "valeur": "🤖 IA" if res.get("par_ia") else "📄 directe"},
                          {"label": "Total recalculé HT", "valeur": f"{fmt_montant(res['total_calcule'])} F"},
                          {"label": "Contrôle du total", "valeur": "✅ conforme" if ok_total else "⚠️ écart",
-                          "aide": (f"Total HT du fichier : {fmt_montant(res['total_fichier'])} F"
-                                   if res["total_fichier"] is not None else "Total HT du fichier non trouvé")}],
+                          "aide": (f"Total HT du document : {fmt_montant(res['total_fichier'])} F"
+                                   if res["total_fichier"] is not None else "Total HT du document non trouvé")}],
                         par_ligne=4)
             for al in res["alertes"][:8]:
                 st.warning(al)
-            st.dataframe(lg[["Section", "N° prix", "Désignation", "Unité", "Quantité", "PU HT", "Montant HT", "Type"]],
-                         hide_index=True, width="stretch", height=320,
-                         column_config={c: st.column_config.NumberColumn(format="localized") for c in
-                                        ("PU HT", "Montant HT")})
-            st.session_state[f"trv-dqe-res-{ch}"] = res
-    res = st.session_state.get(f"trv-dqe-res-{ch}")
+            if res.get("par_ia"):
+                st.caption("Lu par l'IA : vérifiez et corrigez directement dans le tableau (quantités, prix, unités) "
+                           "avant d'enregistrer.")
+            ed = st.data_editor(lg[["Section", "N° prix", "Désignation", "Unité", "Quantité", "PU HT", "Type"]],
+                                hide_index=True, width="stretch", height=340,
+                                key=f"trv-dqe-ed-{ch}-{abs(hash((f.name, getattr(f, 'size', 0), bool(res.get('par_ia')))))}",
+                                num_rows="dynamic",
+                                column_config={"PU HT": st.column_config.NumberColumn(format="localized"),
+                                               "Quantité": st.column_config.NumberColumn(format="%.3f"),
+                                               "Type": st.column_config.SelectboxColumn(options=TYPES, required=True),
+                                               "Désignation": st.column_config.TextColumn(width="large")})
+            corr = []
+            for i, x in enumerate(ed.to_dict("records")):
+                q, p = to_num(x.get("Quantité")), to_num(x.get("PU HT"))
+                corr.append({"Ordre": i + 1, "Section": as_text(x.get("Section")), "N° prix": as_text(x.get("N° prix")),
+                             "Désignation": as_text(x.get("Désignation")), "Unité": as_text(x.get("Unité")),
+                             "Quantité": q, "PU HT": p, "Montant HT": round(q * p, 2),
+                             "Type": as_text(x.get("Type")) or type_ligne(x.get("Unité")), "Actif": "TRUE"})
+            res = {**res, "lignes": [c for c in corr if c["Désignation"]],
+                   "total_calcule": round(sum(c["Montant HT"] for c in corr), 2)}
+            st.session_state[f"trv-dqe-final-{ch}"] = res
+            if not res.get("par_ia") and ia.disponible() and st.button("🤖 Relire avec l'IA", key=f"trv-dqe-ia-{ch}",
+                                                                        help="Si la lecture directe est incomplète"):
+                with st.spinner("Lecture du DQE par l'IA…"):
+                    st.session_state[f"trv-dqe-res-{ch}"] = lire_dqe_ia(f.name, f.getvalue())
+                st.rerun()
+    else:
+        st.session_state.pop(f"trv-dqe-sig-{ch}", None)
+        st.session_state.pop(f"trv-dqe-res-{ch}", None)
+        st.session_state.pop(f"trv-dqe-final-{ch}", None)
+    res = st.session_state.get(f"trv-dqe-final-{ch}") if f is not None else None
     graphs.section("Marché")
     with st.form(f"trv-marche-{ch}"):
         c1, c2 = st.columns(2)
         intitule = c1.text_input("Intitulé", value=as_text(m.get("Intitulé")) or (res or {}).get("intitule", "")
                                  or noms.get(ch, ch))
-        mo = c2.text_input("Maître d'ouvrage", value=as_text(m.get("Maître d'ouvrage")))
+        mo = c2.text_input("Maître d'ouvrage", value=as_text(m.get("Maître d'ouvrage")) or (res or {}).get(
+            "maitre_ouvrage", ""))
         c1, c2, c3 = st.columns(3)
-        nm = c1.text_input("N° marché", value=as_text(m.get("N° marché")))
+        nm = c1.text_input("N° marché", value=as_text(m.get("N° marché")) or (res or {}).get("numero_marche", ""))
         lg_ = c2.number_input("Longueur de l'itinéraire (ml)", min_value=0.0,
                               value=float(to_num(m.get("Longueur (ml)")) or to_num((res or {}).get("longueur")) or 0))
         tva = c3.number_input("Taux TVA (%)", min_value=0.0, max_value=100.0,
@@ -935,7 +1084,8 @@ def vue_marche(ctx, ch: str):
         else:
             store.append("MARCHES", [{"Chantier": ch, "Planning": "", **val}])
         ctx.refresh()
-        st.session_state.pop(f"trv-dqe-res-{ch}", None)
+        for k_ in ("res", "final", "sig"):
+            st.session_state.pop(f"trv-dqe-{k_}-{ch}", None)
         st.session_state["trv-msg"] = ("Marché enregistré" + (f" et DQE importé ({len(res['lignes'])} prix)." if res
                                                               else "."))
         st.rerun()
