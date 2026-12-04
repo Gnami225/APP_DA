@@ -30,14 +30,14 @@ import ia
 import graphs
 import prix
 import stats
-from schema import (TABLES, ANCIENS_STATUTS, COLISAGES, DA_EN_ATTENTE, PRIORITES, ROLES, ROLES_ACHATS, ROLES_ADMIN, ROLES_BL, ROLES_DA, CIVILITES, ROLES_STOCK_VUE,
+from schema import (ROLES_TRAVAUX_VUE, TABLES, ANCIENS_STATUTS, COLISAGES, DA_EN_ATTENTE, PRIORITES, ROLES, ROLES_ACHATS, ROLES_ADMIN, ROLES_BL, ROLES_DA, CIVILITES, ROLES_STOCK_VUE,
                     ROLES_DG, ROLES_LOG_VUE, ROLES_SC, ROLES_VALID_BC, ROLES_VALID_DA, STATUTS, STATUTS_LIGNE, LIGNE_BC_RETIREE)
 from storage import ExcelStore, GoogleSheetStore
 
 APP_DIR = Path(__file__).resolve().parent
 LOGO = find_logo()
 _u = st.session_state.get("user") or {}
-LARGE = {"Admin", "Acheteur", "Direction", "Logistique"}  # rôles qui travaillent sur des tableaux : page large
+LARGE = {"Admin", "Acheteur", "Direction", "Logistique", "Conducteur de travaux", "Directeur technique"}  # rôles qui travaillent sur des tableaux : page large
 st.set_page_config(page_title="DA Chantier PWC", page_icon=str(LOGO) if LOGO else "📋",
                    layout="wide" if _u.get("Rôle") in LARGE else "centered")
 ORANGE = "#F29200"
@@ -268,7 +268,7 @@ def _services_pwc() -> bool:
 
 # Onglets qui changent peu (gardés 15 min) et onglets de saisie (gardés 3 min). Les données restent en
 # mémoire du serveur sans copie (cache_resource) : chaque lecture est instantanée.
-STATIQUES = ["ARTICLES", "SEUILS_STOCK", "PARC", "CHANTIERS", "SERVICES", "UTILISATEURS", "PARAMETRES", "CONDITIONS_REGLEMENT",
+STATIQUES = ["ARTICLES", "SEUILS_STOCK", "MARCHES", "DQE", "PARC", "CHANTIERS", "SERVICES", "UTILISATEURS", "PARAMETRES", "CONDITIONS_REGLEMENT",
              "FOURNISSEURS", "PRIX_HISTORIQUE"]
 # Onglets lus seulement quand un écran en a besoin (module Logistique : gros volumes), gardés 3 min
 A_LA_DEMANDE = set(getattr(__import__("schema"), "TABLES_A_LA_DEMANDE", ()))
@@ -2202,6 +2202,11 @@ def _bandeau_a_faire(user: dict, ctx, onglets: dict):
                 else:
                     items.append((f"🟠 {n} article(s) en rupture ou sous le seuil", "Stocks",
                                   {"stk-vue": "📊 Tableau de bord"}))
+        if "Travaux" in onglets:
+            import travaux
+            n = travaux.nb_a_valider(ctx)
+            if n:
+                items.append((f"🏗️ {n} attachement(s) à valider", "Travaux", {}))
         if role == "Admin":
             n = catalogage.nb_a_analyser(ctx)
             if n:
@@ -2267,6 +2272,9 @@ def main():
         onglets["Supply chain"] = lambda: supply.onglet_supply(ctx)
     if role in ROLES_LOG_VUE:  # module Logistique (activité des engins, carburant, facturation interne)
         onglets["Logistique"] = lambda: logistique.onglet_logistique(ctx)
+    if role in ROLES_TRAVAUX_VUE:  # suivi des travaux : avancement des chantiers à partir du DQE
+        import travaux
+        onglets["Travaux"] = lambda: travaux.onglet_travaux(ctx)
     if admin:
         onglets["Administration"] = lambda: onglet_admin(user)
         onglets["Statistiques"] = lambda: stats.onglet_statistiques(ctx)  # administrateurs uniquement

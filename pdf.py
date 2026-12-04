@@ -718,3 +718,126 @@ def build_rapport_graphique(titre: str, sous_titre: str, kpis: list[tuple[str, s
     pied = titre.capitalize()
     doc.build(els, onFirstPage=_pied_pwc(societe, pied), onLaterPages=_pied_pwc(societe, pied))
     return buf.getvalue()
+
+
+# =========================================================================== suivi des travaux
+def _esc(v) -> str:
+    return as_text(v).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _entete_travaux(param: dict, titre: str, droite: str, info: dict, W: float) -> list:
+    els = [_entete_log(param, titre, droite, W), Spacer(1, 3 * mm)]
+    lig = [("Chantier", info.get("Chantier")), ("Marché", info.get("Intitulé")),
+           ("Maître d'ouvrage", info.get("Maître d'ouvrage")), ("N° marché", info.get("N° marché")),
+           ("Période", (f"du {fmt_date(info.get('Période du'))} " if as_text(info.get("Période du")) else "")
+            + f"au {fmt_date(info.get('Période au'))}")]
+    els.append(Paragraph(" &nbsp;&nbsp; ".join(f"<b>{k} :</b> {as_text(v)}" for k, v in lig if as_text(v)),
+                         _s["bc_l"]))
+    return els + [Spacer(1, 3 * mm)]
+
+
+def _signatures_travaux(W: float) -> Table:
+    sig = Table([[_p(x, "bc_cb") for x in ("Le chef de chantier", "Le conducteur de travaux", "La Direction",
+                                            "Le maître d'ouvrage / contrôle")], ["", "", "", ""]],
+                colWidths=[W / 4] * 4, rowHeights=[8 * mm, 22 * mm])
+    sig.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID)]))
+    return sig
+
+
+def build_attachement_pdf(info: dict, lignes: list[dict], param: dict) -> bytes:
+    """Attachement contradictoire : quantités réalisées validées sur la période (A4 paysage)."""
+    buf = io.BytesIO()
+    societe = as_text(param.get("Nom Société")) or "PUBLIC WORK CONTRACTOR (PWC)"
+    num = "ATT-" + as_text(info.get("N° situation"))
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=10 * mm, rightMargin=10 * mm,
+                            topMargin=11 * mm, bottomMargin=12 * mm, title=num, author=societe)
+    W = 277 * mm
+    els = _entete_travaux(param, "ATTACHEMENT DES TRAVAUX RÉALISÉS", f"N°<br/>{num}", info, W)
+
+    def _pk(v):
+        if as_text(v) == "":
+            return ""
+        k, m = divmod(to_num(v), 1000)
+        return f"{int(k)}+{m:03.0f}"
+    cols = ["Date", "N° prix", "Désignation des travaux", "Unité", "Quantité", "PK début", "PK fin", "Côté",
+            "Observation", "Saisi par"]
+    cw = [20, 16, 88, 14, 20, 17, 17, 18, 40, 27]
+    rows = [[fmt_date(l.get("Date")), l.get("N° prix"), l.get("Désignation"), l.get("Unité"),
+             _qte(round(to_num(l.get("Quantité")), 3)), _pk(l.get("PK début")), _pk(l.get("PK fin")),
+             l.get("Côté"), l.get("Observation"), l.get("Saisi par")] for l in lignes]
+    if not rows:
+        rows = [["", "", "Aucun attachement validé sur la période", "", "", "", "", "", "", ""]]
+    els.append(_tableau_log(cols, rows, [c * mm for c in cw], aligne_droite={4}))
+    # récapitulatif par prix
+    rec = {}
+    for l in lignes:
+        k = (as_text(l.get("N° prix")), as_text(l.get("Désignation")), as_text(l.get("Unité")))
+        rec[k] = rec.get(k, 0.0) + to_num(l.get("Quantité"))
+    if rec:
+        els += [Spacer(1, 3 * mm), Paragraph("RÉCAPITULATIF PAR PRIX", _s["sec"])]
+        els.append(_tableau_log(["N° prix", "Désignation", "Unité", "Quantité de la période"],
+                                [[k[0], k[1], k[2], _qte(round(q, 3))] for k, q in rec.items()],
+                                [20 * mm, 170 * mm, 20 * mm, 40 * mm], aligne_droite={3}))
+    els += [Spacer(1, 5 * mm), KeepTogether(_signatures_travaux(W))]
+    doc.build(els, onFirstPage=_pied_pwc(societe, num), onLaterPages=_pied_pwc(societe, num))
+    return buf.getvalue()
+
+
+def build_situation_pdf(info: dict, r: dict, param: dict) -> bytes:
+    """Situation de travaux (décompte) : détail par prix + récapitulatif (A4 paysage)."""
+    buf = io.BytesIO()
+    societe = as_text(param.get("Nom Société")) or "PUBLIC WORK CONTRACTOR (PWC)"
+    num = as_text(info.get("N° situation"))
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=8 * mm, rightMargin=8 * mm,
+                            topMargin=11 * mm, bottomMargin=12 * mm, title=num, author=societe)
+    W = 281 * mm
+    els = _entete_travaux(param, "SITUATION DE TRAVAUX — DÉCOMPTE", f"N°<br/>{num}", info, W)
+    lg = r["lignes"]
+    lg = lg.loc[lg["Qté cumulée"] > 0]
+    gras_l = ParagraphStyle("trv_lb", parent=_s["bc_l"], fontName="Helvetica-Bold")
+    gras_r = ParagraphStyle("trv_rb", parent=_s["bc_r"], fontName="Helvetica-Bold")
+
+    def tableau(entetes, lignes, cw, droite, gras, fonds):
+        data = [[_p(h, "th") for h in entetes]]
+        for i, rw in enumerate(lignes):
+            b = i in gras
+            data.append([Paragraph(_esc(v), (gras_r if b else _s["bc_r"]) if j in droite else
+                                   (gras_l if b else _s["bc_l"])) for j, v in enumerate(rw)])
+        t = Table(data, colWidths=cw, repeatRows=1)
+        stl = [("GRID", (0, 0), (-1, -1), 0.5, GRID), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+               ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5)]
+        stl += [("BACKGROUND", (0, i + 1), (-1, i + 1), colors.HexColor("#f0efe9")) for i in fonds]
+        t.setStyle(TableStyle(stl))
+        return t
+    cols = ["N° prix", "Désignation", "Unité", "Qté marché", "PU HT", "Qté précéd.", "Qté période", "Qté cumulée",
+            "Précédent HT", "Période HT", "Cumul HT"]
+    cw = [14, 84, 12, 19, 20, 18, 18, 19, 26, 25, 26]
+    rows, sections = [], []
+    section = None
+    for x in lg.to_dict("records"):
+        if x["Section"] != section:
+            section = x["Section"]
+            sections.append(len(rows))
+            rows.append(["", as_text(section), "", "", "", "", "", "", "", "", ""])
+        rows.append([x["N° prix"], x["Désignation"], x["Unité"], _qte(round(x["Quantité"], 3)),
+                     fmt_montant(x["PU HT"]), _qte(round(x["Qté précédente"], 3)), _qte(round(x["Qté période"], 3)),
+                     _qte(round(x["Qté cumulée"], 3)), fmt_montant(x["Précédent HT"]), fmt_montant(x["Période HT"]),
+                     fmt_montant(x["Cumul HT"])])
+    rows.append(["", "TOTAUX HT", "", "", "", "", "", "", fmt_montant(r['precedent']), fmt_montant(r['periode']),
+                 fmt_montant(r['cumul'])])
+    els.append(tableau(cols, rows, [c * mm for c in cw], {3, 4, 5, 6, 7, 8, 9, 10},
+                       set(sections) | {len(rows) - 1}, sections + [len(rows) - 1]))
+    els += [Spacer(1, 4 * mm), Paragraph("DÉCOMPTE DE LA PÉRIODE", _s["sec"])]
+    dec = [("Travaux de la période HT", r["periode"]),
+           (f"Retenue de garantie ({r['rg']:g} %)", -r["retenue"]),
+           (f"Remboursement de l'avance de démarrage ({r['ra']:g} %)", -r["remb"]),
+           ("Net HT", r["net_ht"]),
+           (f"TVA {r['tva_taux']:g} %", r["tva"]),
+           ("NET À PAYER TTC", r["net_ttc"])]
+    t = tableau(["Libellé", "Montant (F CFA)"], [[k, fmt_montant(v)] for k, v in dec], [120 * mm, 50 * mm], {1},
+                {3, 5}, [5])
+    els += [t, Spacer(1, 2 * mm),
+            _p(f"Avancement cumulé du marché : {r['avancement'] * 100:.2f} %".replace(".", ","), "bc_l"),
+            Spacer(1, 5 * mm), KeepTogether(_signatures_travaux(W))]
+    doc.build(els, onFirstPage=_pied_pwc(societe, num), onLaterPages=_pied_pwc(societe, num))
+    return buf.getvalue()

@@ -62,6 +62,22 @@ TABLES = {
     "ENLEVEMENTS": ["ID_Enlevement", "N° bon enlèvement", "Date", "ID_BC", "N° BC", "ID_LigneBC", "Code Article",
                     "Désignation", "Référence", "Unité", "Qté commandée", "Qté enlevée", "Fournisseur", "Chantier",
                     "Véhicule", "Chauffeur", "Observation", "Saisi par", "Créé le", "Statut"],
+    # ---- suivi des travaux (avancement des chantiers à partir du DQE)
+    # marché d'un chantier : paramètres des situations (retenue de garantie, avance) et longueur pour les PK
+    "MARCHES": ["Chantier", "Intitulé", "Maître d'ouvrage", "N° marché", "Longueur (ml)", "Montant HT",
+                "Taux TVA %", "Retenue garantie %", "Avance démarrage (F)", "Remboursement avance %",
+                "Date début", "Date fin", "Planning", "Importé le", "Importé par", "Fichier DQE"],
+    # lignes du DQE (une par prix ou sous-prix) ; Type : Quantité, Forfait (suivi en %), Provision (suivi en F)
+    "DQE": ["ID_Ligne", "Chantier", "Ordre", "Section", "N° prix", "Désignation", "Unité", "Quantité", "PU HT",
+            "Montant HT", "Type", "Actif"],
+    # attachements : quantités réalisées constatées (une ligne par tâche et par saisie)
+    "ATTACHEMENTS": ["ID_Attachement", "Chantier", "Date", "ID_Ligne", "N° prix", "Désignation", "Unité",
+                     "Quantité", "PK début", "PK fin", "Côté", "Observation", "Photo", "Saisi par", "Créé le",
+                     "Statut", "Validé par", "Validé le", "Motif"],
+    # situations de travaux (décomptes) mensuelles
+    "SITUATIONS": ["ID_Situation", "Chantier", "N° situation", "Période du", "Période au", "Cumul HT",
+                   "Précédent HT", "Montant période HT", "Retenue garantie", "Remboursement avance",
+                   "Net HT", "TVA", "Net TTC", "Avancement %", "Établie le", "Établie par", "Statut"],
     # consommation de l'API Claude (estimation par appel)
     "CONSO_IA": ["Date", "Utilisateur", "Fonction", "Modèle", "Jetons entrée", "Jetons sortie", "Recherches web",
                  "Coût estimé $"],
@@ -114,7 +130,8 @@ DA_EN_ATTENTE = ["Émise", "Validée Resp. service"]
 ANCIENS_STATUTS = {"Soumise": "Émise", "Validée": "Validée DG"}  # DA créées avant le circuit à deux niveaux
 STATUTS_LIGNE = ["À commander", "Commandée partielle", "Commandée", "Livrée partielle", "Livrée", "Annulée"]
 ROLES_ADMIN = {"Admin"}
-ROLES = ["Demandeur", "Chef de service", "Acheteur", "Direction", "Admin", "Magasinier", "Logistique", "Pointeur"]
+ROLES = ["Demandeur", "Chef de service", "Acheteur", "Direction", "Admin", "Magasinier", "Logistique", "Pointeur",
+         "Conducteur de travaux", "Directeur technique"]
 ROLES_VALID_DA = {"Chef de service", "Direction", "Admin"}  # onglet « Validation DA »
 ROLES_DG = {"Direction", "Admin"}                            # valident au niveau DG (et peuvent suppléer le chef)
 ROLES_ACHATS = {"Acheteur", "Admin"}          # voient l'onglet Achats (DA, TCP, BC, fournisseurs)
@@ -129,6 +146,12 @@ ROLES_LOG = {"Logistique", "Admin"}
 ROLES_LOG_SAISIE = ROLES_LOG | {"Pointeur"}
 ROLES_LOG_VUE = ROLES_LOG_SAISIE | {"Direction"}
 TABLES_A_LA_DEMANDE = ("LOG_JOURNAL", "LOG_ETATS", "LOG_RAPPORTS")
+# suivi des travaux : réservé aux conducteurs de travaux (leur(s) chantier(s)), au directeur technique et aux
+# administrateurs (tous les chantiers)
+ROLES_TRAVAUX_SAISIE = {"Conducteur de travaux", "Directeur technique", "Admin"}
+ROLES_TRAVAUX_VALID = ROLES_TRAVAUX_SAISIE
+ROLES_TRAVAUX_VUE = ROLES_TRAVAUX_SAISIE
+ROLES_TRAVAUX_TOUS = {"Directeur technique", "Admin"}
 ROLES_SC = {"Admin", "Direction"}  # tableau de bord supply chain  # consultent les stocks de tous les magasins
 # magasin = chantier (un magasin par chantier) ; le magasinier ne voit que le magasin de son chantier
 TYPES_MOUVEMENT = {"Entrée réception": 1, "Entrée": 1, "Entrée transfert": 1, "Stock initial": 1, "Sortie": -1,

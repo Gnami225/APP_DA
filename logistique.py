@@ -1383,7 +1383,7 @@ def rapport_periode_excel(D: dict) -> bytes:
 
 
 # =========================================================================== 6. parc et tarifs
-LOG_VERSION = "03/12/2026 — bons à enlever, seuils et tableau de bord stock, PostgreSQL"
+LOG_VERSION = "04/12/2026 — suivi des travaux (DQE, attachements, situations), stock, PostgreSQL"
 
 
 def _vue_parc(ctx):

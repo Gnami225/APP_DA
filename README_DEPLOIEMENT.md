@@ -396,3 +396,27 @@ Mise en route :
 - **Bandeau « À faire »** sous l'en-tête, selon le rôle (DA / BC à valider, bons à enlever, articles à
   réapprovisionner, articles à cataloguer) : un clic ouvre le bon écran.
 - Achats › Suivi livraisons : colonne « Enlèvement ». Magasin : nombre de BC enlevés en route vers le chantier.
+
+---
+
+## Suivi des travaux (04/12/2026)
+
+Nouvel onglet **Travaux**, réservé aux rôles **Conducteur de travaux** (son ou ses chantiers), **Directeur technique**
+et **Admin** (tous les chantiers). Les autres rôles ne voient pas l'onglet.
+
+- **⚙️ Marché & DQE** (conducteur, admin) : import du DQE Excel (sections, prix, sous-prix ; contrôle du total HT
+  avec le fichier), paramètres du marché (maître d'ouvrage, n° marché, longueur, TVA, retenue de garantie, avance de
+  démarrage et % de remboursement), planning facultatif par section (dates début / fin).
+  Réimporter un DQE garde les attachements déjà saisis (lignes reconnues par n° de prix et désignation).
+- **📝 Attachement du jour** : quantité réalisée par tâche (forfait en %, provision en F), PK début / fin (0+350),
+  côté, observation, photo. Saisie validée directement (conducteur, directeur technique, admin).
+- **✅ Validation** (conducteur, admin) : correction des quantités, validation ou rejet motivé.
+- **📊 Avancement** : avancement pondéré par les montants, par section et par tâche, prévu / réalisé (si planning),
+  dépassements de quantité (avenant), schéma linéaire par PK, export PDF / Excel.
+- **🧾 Situations** : décompte de la période (cumul, précédent, période, retenue de garantie, remboursement d'avance,
+  TVA, net à payer), PDF de la situation et de l'attachement de la période, Excel ; enregistrement de la situation.
+- Vue d'ensemble de tous les chantiers (Admin, Directeur technique, conducteur multi-chantiers).
+
+Comptes : créer les utilisateurs avec le rôle « Conducteur de travaux » (et leur chantier) ou « Directeur technique »
+(Administration › Utilisateurs). Conducteur sur plusieurs chantiers : codes séparés par des virgules ; vide = tous.
+Nouveaux onglets de base (créés automatiquement) : MARCHES, DQE, ATTACHEMENTS, SITUATIONS.
