@@ -172,7 +172,7 @@ def _journal(version, _ctx) -> pd.DataFrame:
 
 def journal(ctx) -> pd.DataFrame:
     lu_le = ctx.load("LOG_JOURNAL").attrs.get("lu_le", 0)  # onglet lu à la demande : son propre horodatage
-    return _journal((ctx.version(), lu_le), ctx)
+    return _journal(lu_le, ctx)
 
 
 def _dernier_compteur(j: pd.DataFrame, avant: date) -> dict:
@@ -1384,7 +1384,7 @@ def rapport_periode_excel(D: dict) -> bytes:
 
 
 # =========================================================================== 6. parc et tarifs
-LOG_VERSION = "04/12/2026 — suivi des travaux (DQE, attachements, situations), stock, PostgreSQL"
+LOG_VERSION = "04/12/2026 — accélération (calculs refaits seulement si leurs données changent), recherche rapide"
 
 
 def _vue_parc(ctx):

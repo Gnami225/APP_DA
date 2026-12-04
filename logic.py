@@ -241,3 +241,11 @@ def trace_validation(user: dict) -> dict:
     if user.get("Rôle") == "Direction":
         qualite = as_text(user.get("Poste")) or "Direction générale"
     return {"Validé le": maintenant(), "Validé en tant que": qualite}
+
+
+def version_tables(ctx, *tables: str):
+    """Clé de cache d'un calcul : version des seules tables qu'il lit (il n'est refait que si elles changent)."""
+    try:
+        return ctx.version(*tables)
+    except TypeError:  # contexte sans versions par table (tests) : version globale
+        return ctx.version()

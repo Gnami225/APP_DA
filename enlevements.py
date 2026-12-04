@@ -27,7 +27,8 @@ PARAM_DELAI = "Logistique : délai d'enlèvement (jours)"
 # =========================================================================== calculs
 def donnees(ctx) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """(bons, lignes, enlèvements) des BC validés — calculés une fois par version des données."""
-    bc, li, en = _donnees(ctx.version(), ctx)
+    from logic import version_tables
+    bc, li, en = _donnees(version_tables(ctx, "BC", "BC_LIGNES", "ENLEVEMENTS"), ctx)
     return bc.copy(), li.copy(), en.copy()
 
 

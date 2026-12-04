@@ -57,8 +57,13 @@ def _mouvements(version, _ctx) -> pd.DataFrame:
     return m
 
 
+def _v(ctx):
+    from logic import version_tables
+    return version_tables(ctx, "STOCK_MOUVEMENTS")
+
+
 def mouvements(ctx) -> pd.DataFrame:
-    return _mouvements(ctx.version(), ctx)
+    return _mouvements(_v(ctx), ctx)
 
 
 @st.cache_resource(show_spinner=False, max_entries=2)
@@ -83,7 +88,7 @@ def _stock(version, _ctx) -> pd.DataFrame:
 
 
 def stock(ctx, magasin: str | None = None) -> pd.DataFrame:
-    t = _stock(ctx.version(), ctx)
+    t = _stock(_v(ctx), ctx)
     return t.loc[t["Magasin"] == magasin].copy() if magasin else t.copy()
 
 

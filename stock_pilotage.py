@@ -128,7 +128,9 @@ def _etat(version, _ctx) -> pd.DataFrame:
 
 
 def etat(ctx, magasin: str | None = None) -> pd.DataFrame:
-    t = _etat(ctx.version(), ctx)
+    from logic import version_tables
+    import prix
+    t = _etat(version_tables(ctx, "STOCK_MOUVEMENTS", "SEUILS_STOCK", *prix.TABLES_PRIX), ctx)
     return t.loc[t["Magasin"] == magasin].copy() if magasin else t.copy()
 
 

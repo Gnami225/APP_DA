@@ -109,21 +109,59 @@ def _stats(g: pd.DataFrame, debut: date) -> dict:
             "premier_date": g.iloc[0]["date"], "unite": as_text(last["unite"])}
 
 
+def _stats_tous(df: pd.DataFrame, debut: date) -> dict:
+    """Même calcul que _stats pour chaque (article, unité), en une passe sur des tableaux numpy
+    (environ 100 fois plus rapide qu'un groupby pandas article par article)."""
+    import numpy as np
+    out: dict = {}
+    if not len(df):
+        return out
+    d = df.assign(_g=df.groupby(["cle", "u"], sort=False).ngroup()).sort_values(["_g", "date"], kind="mergesort")
+    g_id = d["_g"].to_numpy()
+    pu, q = d["pu"].to_numpy(float), d["q"].to_numpy(float)
+    dates, four, un = d["date"].to_numpy(object), d["four"].to_numpy(object), d["unite"].to_numpy(object)
+    cles, us = d["cle"].to_numpy(object), d["u"].to_numpy(object)
+    recent_all = np.array([x >= debut for x in dates], dtype=bool)
+    bornes = np.flatnonzero(np.diff(g_id)) + 1
+    for a, b in zip(np.r_[0, bornes], np.r_[bornes, len(d)]):
+        p, n_total = pu[a:b], b - a
+        idx = np.arange(a, b)
+        if n_total >= 3:  # écarte les erreurs de saisie / unités différentes
+            med = np.median(p)
+            idx = idx[(p >= med / 2) & (p <= med * 2)]
+        pg, qg = pu[idx], q[idx]
+        poids = np.where(qg > 0, qg, 1.0)
+        ib, il = idx[int(np.argmin(pg))], idx[-1]
+        rec = idx[recent_all[idx]]
+        i12 = rec[int(np.argmin(pu[rec]))] if len(rec) else None
+        out.setdefault(cles[a], {})[us[a]] = {
+            "n": len(idx), "n_total": n_total, "ecartes": n_total - len(idx), "recent": bool(len(rec)),
+            "moyenne": float((pg * poids).sum() / poids.sum()),
+            "meilleur": float(pu[ib]), "meilleur_four": four[ib], "meilleur_date": dates[ib],
+            "meilleur_12": float(pu[i12]) if i12 is not None else None,
+            "meilleur_12_four": four[i12] if i12 is not None else "",
+            "dernier": float(pu[il]), "dernier_four": four[il], "dernier_date": dates[il],
+            "premier_date": dates[idx[0]], "unite": as_text(un[il])}
+    return out
+
+
 @st.cache_resource(show_spinner=False, max_entries=2)
-def _references(version: int, _ctx) -> dict:
+def _references(version, _ctx) -> dict:
     df = base_prix(_ctx)
     debut = date.today() - timedelta(days=FENETRE_JOURS)
-    out: dict = {}
-    for (cle, u), g in df.groupby(["cle", "u"], sort=False):
-        out.setdefault(cle, {})[u] = _stats(g, debut)
+    out = _stats_tous(df, debut)
     art = _ctx.load("ARTICLES")
     fam = {as_text(c): _plat(f) for c, f in zip(art["Code Article"], art["Famille"])}
     return {"refs": out, "fam": fam}
 
 
+TABLES_PRIX = ("PRIX_HISTORIQUE", "BC", "BC_LIGNES", "ARTICLES")
+
+
 def references(ctx) -> dict:
     ctx.load("ARTICLES")
-    return _references(ctx.version(), ctx)
+    from logic import version_tables
+    return _references(version_tables(ctx, *TABLES_PRIX), ctx)
 
 
 def ref_article(ctx, code, des, ref, un) -> dict | None:

@@ -67,6 +67,19 @@ div[data-testid="stMetric"]{{border-radius:14px;box-shadow:0 1px 2px rgba(20,20,
 div[data-testid="stExpander"] details{{border-radius:12px}}
 .pwc-engin{{line-height:1.25;font-size:.92rem}}
 .st-key-afaire{{gap:.45rem;flex-wrap:wrap;margin:-.2rem 0 .3rem}}
+.pwc-hello{{margin:.2rem 0 1rem}} .pwc-hello .h{{font-size:1.55rem;font-weight:800;color:#1d1d1b}}
+.pwc-hello .d{{color:#8a8a85;font-size:.9rem;margin-top:.1rem}}
+div[class*="st-key-module-"]{{border-radius:16px!important;transition:box-shadow .15s,transform .15s;
+background:#fff}}
+div[class*="st-key-module-"]:hover{{box-shadow:0 6px 22px rgba(0,0,0,.08);transform:translateY(-2px)}}
+.pwc-mod{{min-height:118px}} .pwc-mod .i{{font-size:2rem;line-height:1}}
+.pwc-mod .t{{font-weight:800;font-size:1.08rem;margin:.45rem 0 .2rem;display:flex;align-items:center;gap:.5rem;
+flex-wrap:wrap}} .pwc-mod .s{{color:#6f6f6a;font-size:.86rem;line-height:1.35}}
+.pwc-mbadge{{background:{ORANGE};color:#fff;border-radius:1rem;padding:.05rem .55rem;font-size:.72rem;font-weight:700}}
+.pwc-modtitre{{font-weight:800;font-size:1.15rem}}
+.st-key-nav-module div{{flex-wrap:wrap!important;overflow:visible!important}}
+.st-key-nav-module button{{margin-bottom:.15rem}}
+.st-key-carte-afaire{{background:#fff8f2;border-color:#f9c7a5!important}}
 .pwc-afaire{{font-size:.78rem;font-weight:700;color:#8a8a85;text-transform:uppercase;letter-spacing:.04em}}
 .st-key-afaire button{{background:#fff4ec!important;border:1px solid #f9c7a5!important;border-radius:1rem!important;
 padding:.15rem .75rem!important;min-height:0!important}}
@@ -279,7 +292,16 @@ TTL = {"statique": 900, "dynamique": 180, "demande": 180}
 def _memoire() -> dict:
     import threading
     return {"lock": threading.Lock(), "statique": None, "dynamique": None, "t_statique": 0.0, "t_dynamique": 0.0,
-            "version": 0, "demande": {}, "t_demande": {}, "ecrites": set(), "a_relire": set()}
+            "version": 0, "v_table": {}, "demande": {}, "t_demande": {}, "ecrites": set(), "a_relire": set()}
+
+
+def _meme(a, b) -> bool:
+    """Vrai si une table relue est identique à celle en mémoire (alors les calculs en cache restent valables)."""
+    try:
+        return a is not None and b is not None and a.shape == b.shape and list(a.columns) == list(b.columns) \
+            and a.equals(b)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 class _Trace:
@@ -333,6 +355,16 @@ def _load_all() -> dict:
             tables = [t for t in TABLES if t not in A_LA_DEMANDE and
                       ((("statique" if t in STATIQUES else "dynamique") in a_lire) or t in relire)]
             data = _lire(tables)
+            # une table relue mais inchangée garde son objet en mémoire et sa version : les calculs lourds
+            # (prix de référence, état du stock, tableaux de bord) ne sont refaits que si leurs tables changent
+            ancien = {**(m["statique"] or {}), **(m["dynamique"] or {})}
+            change = False
+            for t, df in list(data.items()):
+                if _meme(ancien.get(t), df):
+                    data[t] = ancien[t]
+                else:
+                    m["v_table"][t] = m["v_table"].get(t, 0) + 1
+                    change = True
             for g in a_lire:
                 m[g] = {t: df for t, df in data.items() if (t in STATIQUES) == (g == "statique")}
                 m["t_" + g] = maintenant
@@ -340,7 +372,8 @@ def _load_all() -> dict:
                 if t in data:
                     m["statique" if t in STATIQUES else "dynamique"][t] = data[t]
             m["a_relire"] -= relire
-            m["version"] += 1
+            if change:
+                m["version"] += 1
         return {**m["statique"], **m["dynamique"]}
 
 
@@ -353,7 +386,9 @@ def _load_demande(table: str):
         if (table not in m["demande"] or maintenant - m["t_demande"].get(table, 0) > TTL["demande"]
                 or table in m["a_relire"]):
             df = _lire([table]).get(table)
-            if df is not None:
+            if _meme(m["demande"].get(table), df):
+                df = m["demande"][table]  # inchangé : garde son horodatage, les calculs en cache restent valables
+            elif df is not None:
                 df.attrs["lu_le"] = maintenant  # horodatage propre : n'invalide pas les calculs du reste de l'app
             m["demande"][table] = df
             m["t_demande"][table] = maintenant
@@ -400,8 +435,18 @@ def refresh(statique: bool = True, complet: bool = False):
             m["statique"] = None
 
 
-def version_donnees() -> int:
-    return _memoire()["version"]
+def version_donnees(*tables: str):
+    """Sans argument : version de toute la base (change dès qu'une table change). Avec des noms de tables :
+    version de ces tables seulement, pour ne recalculer un résultat que si SES données ont changé."""
+    m = _memoire()
+    if not tables:
+        return m["version"]
+    for t in tables:
+        if t in A_LA_DEMANDE:
+            _load_demande(t)
+    _load_all()
+    return tuple(m["v_table"].get(t, 0) if t not in A_LA_DEMANDE else (m["demande"].get(t).attrs.get("lu_le", 0)
+                 if m["demande"].get(t) is not None else 0) for t in tables)
 
 
 def refs() -> dict:
@@ -2139,7 +2184,6 @@ def bloquer_traduction():
 
 
 PARAM_BASE = "Base de l'app"
-ONGLETS_A_LA_DEMANDE = {"Statistiques", "Analyses", "Administration"}
 
 
 def _verifier_base_deplacee():
@@ -2170,11 +2214,28 @@ def _marquer_base(pg, texte: str):
             store.append("PARAMETRES", [{"Paramètre": PARAM_BASE, "Valeur": texte}])
 
 
-def _bandeau_a_faire(user: dict, ctx, onglets: dict):
-    """Ce qui attend l'utilisateur, selon son rôle : un clic ouvre le bon écran."""
+MODULES = {  # icône, description (page d'accueil)
+    "Nouvelle DA": ("📝", "Créer une demande d'achat : saisie, dictée ou photo d'une liste."),
+    "Mes DA": ("📂", "Suivre mes demandes, les modifier, imprimer le PDF."),
+    "Validation DA": ("✅", "Valider ou refuser les demandes d'achat en attente."),
+    "Achats": ("🛒", "Tableaux comparatifs, bons de commande, fournisseurs, suivi des livraisons."),
+    "Validation BC": ("🧾", "Valider les bons de commande émis par les acheteurs."),
+    "Réception BL": ("📥", "Lire les bons de livraison et les rapprocher des BC."),
+    "Magasin": ("🏬", "Réceptions, sorties, stock, fiches, transferts et inventaire."),
+    "Stocks": ("📦", "Tableau de bord du stock, stock détaillé, seuils de sécurité."),
+    "Supply chain": ("🔗", "Pilotage global : achats, flux, stocks, carburant, logistique."),
+    "Logistique": ("🚚", "Engins : saisie du soir, bons à enlever, carburant, facturation interne."),
+    "Travaux": ("🏗️", "Avancement des chantiers : DQE, attachements, situations de travaux."),
+    "Statistiques": ("📈", "Statistiques détaillées des demandes et des achats."),
+    "Analyses": ("📊", "Analyses des achats, fournisseurs, prix et délais."),
+    "Administration": ("⚙️", "Utilisateurs, paramètres, catalogue, base de données."),
+}
+
+
+def _a_faire(user: dict, ctx, onglets: dict) -> list[tuple]:
+    """Ce qui attend l'utilisateur selon son rôle : [(libellé, module, {clé: valeur} à poser à l'ouverture)]."""
     role = user["Rôle"]
-    cle_onglets = f"onglets-{role}"
-    items = []  # (libellé, onglet, {clé: valeur} à poser avant l'affichage)
+    items = []
     try:
         if "Validation DA" in onglets:
             n = nb_a_valider(user)
@@ -2212,18 +2273,216 @@ def _bandeau_a_faire(user: dict, ctx, onglets: dict):
             if n:
                 items.append((f"📦 {n} article(s) à cataloguer", "Administration", {}))
     except Exception:  # noqa: BLE001  le bandeau ne doit jamais bloquer l'app
-        return
+        return []
+    return items
+
+
+def _ouvrir(module: str | None, etat: dict | None = None):
+    """Ouvre un module (None : accueil) ; l'adresse garde le module pour une actualisation de la page."""
+    st.session_state["module"] = module
+    for k, v in (etat or {}).items():
+        st.session_state[k] = v
+    if module:
+        st.query_params["m"] = module
+    elif "m" in st.query_params:
+        del st.query_params["m"]
+
+
+def _bandeau_a_faire(items: list[tuple], cle: str = "afaire"):
     if not items:
         return
-
-    def aller(onglet, etat):
-        st.session_state[cle_onglets] = onglet
-        for k, v in etat.items():
-            st.session_state[k] = v
-    with st.container(key="afaire", horizontal=True, vertical_alignment="center"):
+    with st.container(key=cle, horizontal=True, vertical_alignment="center"):
         st.markdown('<span class="pwc-afaire">À faire</span>', unsafe_allow_html=True)
         for i, (lib, onglet, etat) in enumerate(items):
-            st.button(lib, key=f"afaire-{i}", type="tertiary", on_click=aller, args=(onglet, etat))
+            st.button(lib, key=f"{cle}-{i}", type="tertiary", on_click=_ouvrir, args=(onglet, etat))
+
+
+def _plat_rech(t) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", as_text(t).lower())
+    return " ".join("".join(c for c in t if not unicodedata.combining(c)).split())
+
+
+def _trouve(df: pd.DataFrame, cols: list[str], mots: list[str], n: int = 6) -> pd.DataFrame:
+    """Lignes dont les colonnes contiennent tous les mots cherchés (sans accents ni majuscules)."""
+    if not len(df) or not mots:
+        return df.iloc[0:0]
+    txt = df[cols].astype(str).agg(" ".join, axis=1).map(_plat_rech)
+    ok = pd.Series(True, index=df.index)
+    for m in mots:
+        ok &= txt.str.contains(m, regex=False)
+    return df.loc[ok].head(n)
+
+
+ETAPES_DA = ["Saisie", "Visa service", "Validée DG", "BC émis", "Livrée"]
+
+
+def _etape_da(da: dict, bcs: pd.DataFrame) -> tuple[int, str]:
+    """Où en est une DA : (indice de l'étape atteinte, libellé détaillé)."""
+    stt = as_text(da.get("Statut"))
+    if stt == "Rejetée":
+        return -1, f"❌ Rejetée — {as_text(da.get('Motif rejet')) or 'motif non précisé'}"
+    if stt == "Annulée":
+        return -1, "🚫 Annulée"
+    b = bcs.loc[(bcs["ID_DA"].map(as_text) == as_text(da.get("ID_DA"))) & (bcs["Statut"].map(as_text) != "Annulé")]
+    if len(b):
+        liv = b["Statut livraison"].map(as_text)
+        nums = ", ".join(b["N° BC"].map(as_text))
+        if (liv == "Livré").all():
+            return 4, f"✅ Livrée (BC {nums})"
+        val = (b["Statut"].map(as_text) == "Validé").any()
+        etat = ("livré en partie" if (liv != "Non livré").any() and (liv != "").any() else "validé, livraison attendue") \
+            if val else "en attente de validation"
+        return 3, f"🛒 BC {nums} — {etat}"
+    if stt == "Validée DG":
+        return 2, "🟢 Validée — en attente de commande aux achats"
+    if stt == "Validée Resp. service":
+        return 1, "🟡 Visée par le service — en attente de la Direction générale"
+    return 0, "⏳ En attente du visa du responsable de service"
+
+
+def _recherche(user: dict, onglets: dict):
+    """Recherche rapide (accueil) : DA, BC, articles, engins — ce que le rôle a le droit de voir."""
+    q = st.text_input("Recherche rapide", key="acc-cherche", label_visibility="collapsed",
+                      placeholder="🔎 Rechercher une DA, un BC, un fournisseur, un article, un engin…")
+    mots = _plat_rech(q).split()
+    if not mots:
+        return
+    role, trouve = user["Rôle"], False
+    tout_voir = role in ROLES_ADMIN | ROLES_ACHATS | ROLES_DG | ROLES_STOCK_VUE
+    da, bc = load("DA"), load("BC")
+    if tout_voir or role in ROLES_DA | ROLES_VALID_DA:
+        if not tout_voir:  # demandeur : ses DA ; chef de service : celles de son service
+            mine = (da["Demandeur"].map(as_text) == user["Nom"]) | \
+                   ((da["Email Demandeur"].map(as_text) == as_text(user.get("Email"))) & (as_text(user.get("Email")) != ""))
+            if role == "Chef de service" and as_text(user.get("Service")):
+                mine |= da["Service Demandeur"].map(as_text) == as_text(user.get("Service"))
+            da = da.loc[mine]
+            bc = bc.loc[bc["ID_DA"].map(as_text).isin(set(da["ID_DA"].map(as_text)))]
+        ch = refs()["chantiers"]
+        r = _trouve(da.iloc[::-1], ["N° DA", "Chantier", "Demandeur", "Observations", "Statut"], mots)
+        if len(r):
+            trouve = True
+            st.markdown("**📂 Demandes d'achat**")
+            for i, d in enumerate(r.to_dict("records")):
+                k, lib = _etape_da(d, bc)
+                with st.container(border=True, key=f"rch-da-{i}"):
+                    c1, c2 = st.columns([4, 1.2], vertical_alignment="center")
+                    c1.markdown(f"**{as_text(d['N° DA'])}** · {fmt_date(d.get('Date DA'))} · "
+                                f"{ch.get(as_text(d['Chantier']), as_text(d['Chantier']))} · {as_text(d['Demandeur'])}  \n{lib}")
+                    if k >= 0:
+                        c1.progress((k + 1) / len(ETAPES_DA), text=" › ".join(
+                            f"**{e}**" if j == k else e for j, e in enumerate(ETAPES_DA)))
+                    try:
+                        c2.download_button("📄 PDF", data=lambda d=d: pdf_de(d), file_name=pdf_name(d),
+                                           mime="application/pdf", key=f"rch-pdf-{i}", width="stretch")
+                    except Exception:  # noqa: BLE001
+                        pass
+        r = _trouve(bc.iloc[::-1], ["N° BC", "N° DA", "Fournisseur", "Chantier", "Statut"], mots)
+        if len(r):
+            trouve = True
+            st.markdown("**🧾 Bons de commande**")
+            for d in r.to_dict("records"):
+                liv = as_text(d.get("Statut livraison")) or "Non livré"
+                st.markdown(f"- **{as_text(d['N° BC'])}** · {fmt_date(d.get('Date BC'))} · {as_text(d['Fournisseur'])} · "
+                            f"{fmt_montant(to_num(d.get('Total TTC')))} F TTC · {as_text(d['Statut'])} · 🚚 {liv}"
+                            + (f" · DA {as_text(d['N° DA'])}" if as_text(d.get("N° DA")) else ""))
+    art = load("ARTICLES")
+    r = _trouve(art, ["Code Article", "Désignation", "Référence", "Famille"], mots)
+    if len(r):
+        trouve = True
+        st.markdown("**📦 Articles du catalogue**")
+        voir_prix = role in ROLES_ADMIN | ROLES_ACHATS | ROLES_DG | ROLES_STOCK_VUE
+        ctx = contexte(user)
+        lignes = []
+        for a in r.to_dict("records"):
+            dispo = ""
+            try:
+                dispo = ", ".join(f"{m} : {q:g}" for m, q in magasin.disponible(ctx, a["Code Article"])) or "aucun stock"
+            except Exception:  # noqa: BLE001
+                pass
+            px = ""
+            if voir_prix:
+                try:
+                    s = prix.ref_article(ctx, a["Code Article"], a["Désignation"], a.get("Référence"), "")
+                    px = f" · dernier prix {fmt_montant(s['dernier'])} F ({as_text(s.get('dernier_four'))})" if s else ""
+                except Exception:  # noqa: BLE001
+                    pass
+            lignes.append(f"- **{as_text(a['Code Article'])}** · {as_text(a['Désignation'])}"
+                          + (f" ({as_text(a['Référence'])})" if as_text(a.get("Référence")) else "")
+                          + f" · {as_text(a['Famille'])} · stock : {dispo}{px}")
+        st.markdown("\n".join(lignes))
+    if "Logistique" in onglets or tout_voir:
+        r = _trouve(load("PARC"), ["Code_Parc", "Désignation engin", "Immatriculation", "Catégorie", "Marque / Modèle",
+                                   "Conducteur habituel"], mots)
+        if len(r):
+            trouve = True
+            st.markdown("**🚜 Engins et véhicules**")
+            ch = refs()["chantiers"]
+            st.markdown("\n".join(
+                f"- **{as_text(e['Code_Parc'])}** · {as_text(e['Désignation engin']) or as_text(e['Catégorie'])}"
+                + (f" · {as_text(e['Immatriculation'])}" if as_text(e.get("Immatriculation")) else "")
+                + f" · {ch.get(as_text(e['Chantier']), as_text(e['Chantier'])) or 'sans chantier'}"
+                + (f" · conducteur {as_text(e['Conducteur habituel'])}" if as_text(e.get("Conducteur habituel")) else "")
+                for e in r.to_dict("records")))
+    if not trouve:
+        st.caption(f"Aucun résultat pour « {q} ».")
+
+
+def _accueil(user: dict, onglets: dict, items: list[tuple]):
+    """Page d'accueil : ce qui attend l'utilisateur, puis les modules auxquels il a accès."""
+    from datetime import datetime as _dt
+    prenom = as_text(user.get("Nom")).split(" ")[0] or "et bienvenue"
+    h = _dt.now().hour
+    salut = "Bonsoir" if h >= 18 else "Bonjour"
+    jours = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+    mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+            "novembre", "décembre"]
+    d = date.today()
+    st.markdown(f'<div class="pwc-hello"><div class="h">{salut} {prenom} 👋</div>'
+                f'<div class="d">{jours[d.weekday()].capitalize()} {d.day} {mois[d.month - 1]} {d.year}'
+                f' · {len(onglets)} module(s) à votre disposition</div></div>', unsafe_allow_html=True)
+    _recherche(user, onglets)
+    if items:
+        with st.container(border=True, key="carte-afaire"):
+            st.markdown("**🔔 Ce qui vous attend**")
+            for i, (lib, onglet, etat) in enumerate(items):
+                c1, c2 = st.columns([5, 1.3], vertical_alignment="center")
+                c1.markdown(lib)
+                c2.button("Ouvrir →", key=f"acc-af-{i}", on_click=_ouvrir, args=(onglet, etat), width="stretch")
+    else:
+        st.success("Rien en attente pour vous. 👍")
+    par_module = {}
+    for lib, onglet, _e in items:
+        par_module.setdefault(onglet, []).append(lib)
+    noms = list(onglets)
+    n = 3 if user.get("Rôle") in LARGE else 2
+    for i in range(0, len(noms), n):
+        cols = st.columns(n)
+        for c, nom in zip(cols, noms[i:i + n]):
+            ico, desc = MODULES.get(nom, ("📁", ""))
+            with c.container(border=True, key=f"module-{i}-{nom.replace(' ', '_')}"):
+                badge = '<span class="pwc-mbadge">à traiter</span>' if nom in par_module else ""
+                st.markdown(f'<div class="pwc-mod"><div class="i">{ico}</div><div class="t">{nom}{badge}</div>'
+                            f'<div class="s">{desc}</div></div>', unsafe_allow_html=True)
+                st.button(f"Ouvrir {nom}", key=f"acc-mod-{nom}", on_click=_ouvrir, args=(nom,), width="stretch",
+                          type="primary" if nom in par_module else "secondary")
+
+
+def _navigation(onglets: dict, module: str):
+    """Barre de menu d'un module : retour à l'accueil + accès direct aux autres modules."""
+    c0, c1 = st.columns([1, 9], vertical_alignment="center")
+    c0.button("🏠 Accueil", key="nav-accueil", on_click=_ouvrir, args=(None,), width="stretch")
+    noms = list(onglets)
+    if len(noms) > 1:
+        def changer():
+            _ouvrir(st.session_state.get("nav-module") or module)
+        st.session_state["nav-module"] = module
+        c1.pills("Modules", noms, key="nav-module", on_change=changer,  # les pastilles passent à la ligne
+                 format_func=lambda n: f"{MODULES.get(n, ('📁',))[0]} {n}", label_visibility="collapsed")
+    else:
+        ico = MODULES.get(module, ("📁",))[0]
+        c1.markdown(f'<div class="pwc-modtitre">{ico} {module}</div>', unsafe_allow_html=True)
 
 
 def main():
@@ -2280,16 +2539,25 @@ def main():
         onglets["Statistiques"] = lambda: stats.onglet_statistiques(ctx)  # administrateurs uniquement
     if role in ROLES_ADMIN | ROLES_VALID_BC:
         onglets["Analyses"] = lambda: onglet_analyses(ctx)
-    _bandeau_a_faire(user, ctx, onglets)
-    # chaque onglet est un « fragment » : un clic dans un onglet ne recalcule que cet onglet.
-    # Les tableaux de bord lourds (statistiques, analyses, administration) ne sont calculés que lorsqu'ils sont
-    # ouverts ; les onglets de saisie restent toujours prêts (une saisie en cours n'est jamais perdue).
-    tous = bool(os.environ.get("DA_SANS_FRAGMENT"))  # tests : tout afficher
-    tabs = st.tabs(list(onglets), key=f"onglets-{role}", on_change="rerun")
-    for i, (nom, tab, fn) in enumerate(zip(onglets, tabs, onglets.values())):
-        if nom in ONGLETS_A_LA_DEMANDE and not tous and not tab.open:
-            continue
-        with tab:
-            _fragment(fn, f"onglet-{i}")
+    items = _a_faire(user, ctx, onglets)
+    if os.environ.get("DA_SANS_FRAGMENT"):  # tests automatiques : tous les modules dans des onglets
+        _bandeau_a_faire(items)
+        for i, (tab, fn) in enumerate(zip(st.tabs(list(onglets)), onglets.values())):
+            with tab:
+                _fragment(fn, f"onglet-{i}")
+        return
+    # menu : page d'accueil, puis un seul module affiché (et calculé) à la fois
+    if "module" not in st.session_state:
+        m = st.query_params.get("m")
+        st.session_state["module"] = m if m in onglets else (next(iter(onglets)) if len(onglets) == 1 else None)
+    module = st.session_state.get("module")
+    if module not in onglets:
+        module = None
+    if module is None:
+        _accueil(user, onglets, items)
+        return
+    _navigation(onglets, module)
+    _bandeau_a_faire([x for x in items if x[1] != module])
+    _fragment(onglets[module], f"module-{list(onglets).index(module)}")
 
 main()
