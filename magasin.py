@@ -570,8 +570,20 @@ def vue_stocks(ctx):
     import stock_pilotage as SP
     n = SP.nb_a_traiter(ctx)
     vues = ["📊 Tableau de bord", "📦 Stock détaillé", "🛡️ Seuils de sécurité"]
+    if ctx.user["Rôle"] == "Admin":
+        vues.append("🏬 Agir sur un magasin")
     v = st.segmented_control("Stocks", vues, default=None if "stk-vue" in st.session_state else vues[0],
                              key="stk-vue", label_visibility="collapsed") or vues[0]
+    if v == "🏬 Agir sur un magasin":
+        noms = ctx.refs()["chantiers"]
+        mags = sorted(set(stock(ctx)["Magasin"]) | set(noms))
+        st.caption("Réception de BL, sorties, import des fiches de tenue de stock (IA), transferts et inventaire, "
+                   "à la place du magasinier.")
+        cible = st.selectbox("Magasin", mags, format_func=lambda c: noms.get(c, c), index=None, key="stk-agir2",
+                             placeholder="Choisir le magasin…")
+        if cible:
+            onglet_magasin(ctx, cible)
+        return
     if v == vues[0]:
         SP.tableau_de_bord(ctx)
     elif v == vues[2]:
@@ -639,8 +651,4 @@ def _stock_detaille(ctx):
                            "Bénéficiaire", "Motif", "N° BC", "N° BL", "Saisi par"]]
                          .assign(Date=lambda x: x["Date"].map(fmt_date), Magasin=lambda x: x["Magasin"].map(lambda c: noms.get(c, c))),
                          hide_index=True, width="stretch")
-    if ctx.user["Rôle"] == "Admin":
-        with st.expander("🛠️ Agir sur un magasin (administrateur)"):
-            cible = st.selectbox("Magasin", mags, format_func=lambda c: noms.get(c, c), index=None, key="stk-agir")
-            if cible:
-                onglet_magasin(ctx, cible)
+

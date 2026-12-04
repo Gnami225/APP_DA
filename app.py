@@ -16,7 +16,7 @@ import pandas as pd
 import streamlit as st
 
 from acces import POSTES, Garde, creer_jeton, ligne_txt, lire_jeton, normalise, nouveau_code, trouve_poste
-from logic import as_text, build_da, lignes_da, fmt_date, fmt_montant, is_true, maintenant, nouvel_id, send_email, to_date
+from logic import as_text, build_da, lignes_da, fmt_date, fmt_montant, is_true, maintenant, nouvel_id, send_email, to_date, to_num
 from pdf import build_pdf, find_logo
 import achats
 import catalogage
@@ -613,6 +613,12 @@ def detail_da(da: dict, key: str):
                + (f" · besoin le {fmt_date(da['Date besoin'])}" if as_text(da["Date besoin"]) else ""))
     st.caption(circuit(da))
     lg = pd.DataFrame(lignes_de(da["ID_DA"]))
+    if len(lg):
+        annul = (lg["Statut ligne"].map(as_text) == "Annulée") | (lg["Quantité"].map(to_num) <= 0)
+        if annul.any():
+            st.caption(f"🚫 {int(annul.sum())} article(s) annulé(s) — retiré(s) de la DA et de son impression : "
+                       + ", ".join(lg.loc[annul, "Désignation"].map(as_text).head(6)))
+        lg = lg.loc[~annul]
     if len(lg):
         lg = lg.sort_values("N° Ligne")[["N° Ligne", "Désignation", "Référence", "Code_Parc",
                                          "Colisage", "Quantité", "Usage", "Statut ligne", "N° BC",

@@ -14,7 +14,7 @@ from reportlab.platypus import (KeepTogether, Image, Paragraph, SimpleDocTemplat
                                 TableStyle)
 
 import pandas as pd
-from logic import as_text, fmt_date
+from logic import as_text, fmt_date, to_num
 
 NOIR = colors.black  # fiche 100 % noir sur blanc : aucun aplat, économie d'encre
 GRID = colors.black
@@ -81,7 +81,16 @@ def _cachet_direction(doc: dict, mot: str, style: str) -> Paragraph:
 
 
 def build_pdf(da: dict, lignes: list[dict], refs: dict) -> bytes:
-    """da : ligne de la table DA ; lignes : ses articles ; refs : libellés chantiers / services."""
+    """da : ligne de la table DA ; lignes : ses articles ; refs : libellés chantiers / services.
+    Les articles annulés (retirés de la DA ou ramenés à une quantité 0) ne sont pas imprimés."""
+    def _active(l) -> bool:
+        if as_text(l.get("Statut ligne")) == "Annulée":
+            return False
+        try:
+            return float(str(l.get("Quantité")).replace(",", ".")) > 0
+        except (TypeError, ValueError):
+            return True  # quantité illisible : on l'imprime telle quelle
+    lignes = sorted([l for l in lignes if _active(l)], key=lambda l: (to_num(l.get("N° Ligne")) or 0))
     buf = io.BytesIO()
     W = 180 * mm
     statut = as_text(da.get("Statut"))
