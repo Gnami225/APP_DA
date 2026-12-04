@@ -14,6 +14,14 @@ files = ["~/.streamlit/secrets.toml", ".streamlit/secrets.toml", "/etc/secrets/s
 headless = true
 enableXsrfProtection = true
 maxUploadSize = 50
+# compresse les échanges navigateur ↔ serveur : pages plus rapides sur les connexions mobiles des chantiers
+enableWebsocketCompression = true
+
+[runner]
+fastReruns = true
+
+[client]
+toolbarMode = "minimal"
 
 [browser]
 gatherUsageStats = false
