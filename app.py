@@ -26,6 +26,7 @@ import bl
 import logistique
 import supply
 import magasin
+import motion
 import ia
 import graphs
 import prix
@@ -540,6 +541,8 @@ def restaurer_session():
 
 
 def login():
+    motion.socle()
+    motion.connexion()
     if LOGO:
         st.image(str(LOGO), width=150)
     st.subheader("Demandes d'achat chantier")
@@ -2459,9 +2462,9 @@ def _accueil(user: dict, onglets: dict, items: list[tuple]):
     n = 3 if user.get("Rôle") in LARGE else 2
     for i in range(0, len(noms), n):
         cols = st.columns(n)
-        for c, nom in zip(cols, noms[i:i + n]):
+        for k, (c, nom) in enumerate(zip(cols, noms[i:i + n]), start=i):
             ico, desc = MODULES.get(nom, ("📁", ""))
-            with c.container(border=True, key=f"module-{i}-{nom.replace(' ', '_')}"):
+            with c.container(border=True, key=f"module-{k:02d}-{nom.replace(' ', '_')}"):  # n° = ordre d'apparition
                 badge = '<span class="pwc-mbadge">à traiter</span>' if nom in par_module else ""
                 st.markdown(f'<div class="pwc-mod"><div class="i">{ico}</div><div class="t">{nom}{badge}</div>'
                             f'<div class="s">{desc}</div></div>', unsafe_allow_html=True)
@@ -2540,6 +2543,8 @@ def main():
     if role in ROLES_ADMIN | ROLES_VALID_BC:
         onglets["Analyses"] = lambda: onglet_analyses(ctx)
     items = _a_faire(user, ctx, onglets)
+    anim = motion.actives(achats.params(ctx))
+    motion.socle(anim)
     if os.environ.get("DA_SANS_FRAGMENT"):  # tests automatiques : tous les modules dans des onglets
         _bandeau_a_faire(items)
         for i, (tab, fn) in enumerate(zip(st.tabs(list(onglets)), onglets.values())):
@@ -2553,6 +2558,7 @@ def main():
     module = st.session_state.get("module")
     if module not in onglets:
         module = None
+    motion.entree(module or "accueil", anim)  # animation d'entrée seulement quand l'écran change
     if module is None:
         _accueil(user, onglets, items)
         return

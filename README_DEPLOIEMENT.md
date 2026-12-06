@@ -420,3 +420,11 @@ et **Admin** (tous les chantiers). Les autres rôles ne voient pas l'onglet.
 Comptes : créer les utilisateurs avec le rôle « Conducteur de travaux » (et leur chantier) ou « Directeur technique »
 (Administration › Utilisateurs). Conducteur sur plusieurs chantiers : codes séparés par des virgules ; vide = tous.
 Nouveaux onglets de base (créés automatiquement) : MARCHES, DQE, ATTACHEMENTS, SITUATIONS.
+
+## Animations (motion design)
+- Fichier `motion.py`. Les animations d'entrée (fondu, cartes en cascade, barres qui se remplissent) ne se jouent
+  qu'à l'arrivée sur un écran : connexion, accueil, ouverture d'un module. Elles ne se rejouent jamais à un clic.
+- Toujours actifs : survol et pression des boutons et des cartes, confirmations animées, badge « à traiter »,
+  chargement scintillant, chiffres des indicateurs qui défilent jusqu'à leur valeur à leur apparition.
+- Pour tout couper (poste ou téléphone trop lent) : Administration › Paramètres, `Interface : animations` = `Non`.
+  Un téléphone réglé pour « réduire les animations » les coupe aussi automatiquement.

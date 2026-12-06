@@ -1384,7 +1384,7 @@ def rapport_periode_excel(D: dict) -> bytes:
 
 
 # =========================================================================== 6. parc et tarifs
-LOG_VERSION = "04/12/2026 — accélération (calculs refaits seulement si leurs données changent), recherche rapide"
+LOG_VERSION = "06/12/2026 — motion design (transitions, chiffres animés), recherche rapide, accélération"
 
 
 def _vue_parc(ctx):

@@ -191,6 +191,7 @@ PARAMETRES_DEFAUT = {  # valeurs initiales, modifiables dans Administration > Pa
     "Logistique : heures max par jour": "24",
     "Préfixe état logistique": "EFL-",
     "Logistique : délai d'enlèvement (jours)": "7",
+    "Interface : animations": "Oui",  # « Non » coupe les animations (poste ou téléphone trop lent)
     "Familles sans alerte prix": "TRANSPORT & LOGISTIQUE; FRAIS ADMIN. VÉHICULES; RÉPARATIONS & ENTRETIEN ENGINS; "
                                  "LOCATION ENGINS & MATÉRIEL",
 }
