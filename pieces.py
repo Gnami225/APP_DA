@@ -641,6 +641,9 @@ def rapprocher(ctx, rep: dict) -> tuple[list[dict], list[str]]:
     import logistique as LG
     p = LG.parc(ctx)
     par_code = {as_text(c).upper(): as_text(c).upper() for c in p["Code_Parc"]}
+    if "Ancien code" in p:  # après le passage aux codes officiels, les fichiers VigieFlotte gardent les anciens codes
+        par_code.update({as_text(a).upper(): as_text(c).upper() for c, a in zip(p["Code_Parc"], p["Ancien code"])
+                         if as_text(a)})
     par_immat = {_norm_id(i): as_text(c).upper() for c, i in zip(p["Code_Parc"], p["Immatriculation"]) if _norm_id(i)}
     par_serie = {_norm_id(i): as_text(c).upper() for c, i in zip(p["Code_Parc"], p["N° série"])
                  if len(_norm_id(i)) >= 5} if "N° série" in p else {}

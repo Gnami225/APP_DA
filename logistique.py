@@ -1410,13 +1410,17 @@ LOG_VERSION = "07/12/2026 — pièces administratives de la flotte (ex-VigieFlot
 def _vue_parc(ctx):
     admin = ctx.user.get("Rôle") in ROLES_ADMIN
     st.caption(f"Version du module : {LOG_VERSION}")
-    t1, t2, t3 = st.tabs(["Parc", "Catégories, consommations et tarifs de base", "Importer le parc"])
+    t1, t2, t3, t4 = st.tabs(["Parc", "Catégories, consommations et tarifs de base", "Importer le parc",
+                              "🔁 Codes officiels"])
     with t1:
         _editer_parc(ctx, admin)
     with t2:
         _editer_categories(ctx, admin)
     with t3:
         _importer_parc(ctx, admin)
+    with t4:
+        import recodage
+        recodage.vue(ctx)
 
 
 def _code_probable(code: str, connus: dict) -> str:
@@ -1854,7 +1858,11 @@ def _proposer_parc_reference(ctx, p: pd.DataFrame, admin: bool):
     """Parc logistique pas encore chargé : chargement en un clic du parc PWC (fichiers ENGINS et CAMION)."""
     ref = _parc_reference()
     deja = set(p.loc[p["Catégorie"].map(as_text) != "", "Code_Parc"].map(lambda x: as_text(x).upper()))
-    manquants = [r for r in ref if as_text(r["Code_Parc"]).upper() not in deja]
+    if "Ancien code" in p:  # parc déjà passé aux codes officiels : ses anciens codes comptent aussi
+        deja |= {as_text(x).upper() for x in p["Ancien code"] if as_text(x)}
+    # la liste de référence est aux codes officiels : un parc encore aux anciens codes n'a rien de « manquant »
+    manquants = [r for r in ref if as_text(r["Code_Parc"]).upper() not in deja
+                 and as_text(r.get("Ancien code")).upper() not in deja]
     if len(manquants) < 10:
         return
     with st.container(border=True, key="carte-parc-ref"):

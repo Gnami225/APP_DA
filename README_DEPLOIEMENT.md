@@ -472,3 +472,12 @@ Nouveaux onglets de base (créés automatiquement) : MARCHES, DQE, ATTACHEMENTS,
   par chantier, par état du jour. Filtres sur chaque colonne ; graphiques et exports suivent la sélection.
 - Exports : PDF A4 paysage (chiffres clés, 2 graphiques, effectifs par catégorie avec principales marques, liste
   complète) et Excel (flotte + feuilles par catégorie, famille, marque, chantier).
+
+## Codes officiels du parc (`recodage.py`, liste `vigieflotte/codes_officiels.csv`)
+- Logistique › ⚙️ Parc & tarifs › 🔁 Codes officiels : correspondance ancien → nouveau code (immatriculation, n° de
+  châssis, puis marque et modèle pour les engins sans identifiant), à vérifier puis appliquer. Le code change dans
+  PARC, lignes de DA, lignes de BC, journal des engins, mouvements de stock, pièces administratives, enlèvements ;
+  l'ancien code est gardé dans PARC (« Ancien code »). Semi-remorques SMR001-004 ajoutées. Les équipements absents
+  de la liste (véhicules légers, pick-up, PELL05) gardent leur code.
+- DA : « Engin concerné » se cherche par immatriculation, catégorie, marque, modèle, n° de châssis ou code (ancien
+  code reconnu) ; le code officiel est enregistré.

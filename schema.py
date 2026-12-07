@@ -26,7 +26,8 @@ TABLES = {
              # module Logistique
              "Catégorie", "Famille", "Immatriculation", "N° série", "Unité compteur", "Puissance (kW)",
              "Conso théorique", "Unité conso", "Source conso", "Tarif interne (F)", "Unité tarif",
-             "Coût fixe / jour (F)", "Conducteur habituel", "Actif", "Observations"],
+             "Coût fixe / jour (F)", "Conducteur habituel", "Actif", "Observations",
+             "Ancien code"],
     "ARTICLES": ["Code Article", "Désignation", "Référence", "Famille", "Colisage", "Sous-famille"],
     # ---- volet Achats
     "PARAMETRES": ["Paramètre", "Valeur"],

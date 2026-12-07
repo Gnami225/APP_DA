@@ -1081,6 +1081,8 @@ def onglet_nouvelle(user: dict):
     hist = load("HISTORIQUE_ARTICLES")
     parcs = sorted((set(load("PARC")["Code_Parc"].map(as_text)) | set(hist["Code_Parc"].map(as_text))) - {""})
     da_par_ia(parcs)
+    import recodage
+    engins = recodage.etiquettes(load)  # code → « CODE · catégorie · marque · immat. · châssis »
     nb = len(st.session_state.lignes)
     des, ref, code, col_def, (_, cle_ref) = choisir_article("art", nb)
     if nb and des:
@@ -1091,16 +1093,20 @@ def onglet_nouvelle(user: dict):
         a1, a2 = st.columns(2)
         colis = a1.selectbox("Colisage", COLISAGES, index=COLISAGES.index(col_def) if col_def in COLISAGES else 0)
         qte = a2.number_input("Quantité", min_value=0.0, step=1.0, value=1.0)
-        parc = a1.selectbox("Code parc (engin)", parcs, index=None, accept_new_options=True,
-                            placeholder="Facultatif")
-        usage = a2.text_input("Usage")
+        parc = st.selectbox("Engin concerné (facultatif)", list(engins), index=None, accept_new_options=True,
+                            format_func=lambda c: engins.get(c, c),
+                            placeholder="Tapez une immatriculation, un type, une marque, un châssis ou le code…",
+                            help="Inutile de connaître le code : tapez par exemple « 238LY01 », « pelle volvo » ou "
+                                 "« chargeuse » et choisissez l'engin ; son code officiel est repris tout seul. "
+                                 "Un ancien code est aussi reconnu.")
+        usage = st.text_input("Usage")
         if st.form_submit_button("Ajouter l'article", type="primary"):
             if not des or qte <= 0 or not usage.strip():
                 st.error("Désignation, quantité et usage sont obligatoires.")
             else:
                 st.session_state.lignes.append({
                     "Code Article": code or "", "Désignation": des, "Référence": ref,
-                    "Code_Parc": (parc or "").strip(), "Colisage": colis,
+                    "Code_Parc": recodage.resoudre(load, parc or ""), "Colisage": colis,
                     "Quantité": qte, "Usage": usage.strip()})
                 st.session_state.pop(cle_ref, None)  # la désignation reste : enchaîner une autre référence
                 st.rerun()
@@ -1258,14 +1264,18 @@ def modifier_da(d: dict, user: dict, admin: bool = False, suffixe: str = ""):
             a1, a2, a3, a4 = st.columns(4)
             colis = a1.selectbox("Colisage", COLISAGES, index=COLISAGES.index(col_def) if col_def in COLISAGES else 0)
             qte = a2.number_input("Quantité", min_value=0.0, step=1.0, value=1.0)
-            parc = a3.text_input("Code parc", placeholder="Facultatif")
+            import recodage
+            engins = recodage.etiquettes(load)
+            parc = a3.selectbox("Engin concerné", list(engins), index=None, accept_new_options=True,
+                                format_func=lambda c: engins.get(c, c), placeholder="Immat., type, marque ou code…")
             usage = a4.text_input("Usage")
             if st.form_submit_button("Ajouter à la DA"):
                 if not des or qte <= 0 or not usage.strip():
                     st.error("Désignation, quantité et usage sont obligatoires.")
                 else:
                     st.session_state[cle_aj].append({"Code Article": code or "", "Désignation": des, "Référence": ref,
-                                                     "Code_Parc": parc.strip().upper(), "Colisage": colis,
+                                                     "Code_Parc": recodage.resoudre(load, parc or ""),
+                                                     "Colisage": colis,
                                                      "Quantité": qte, "Usage": usage.strip()})
                     st.session_state.pop(cles[1], None)  # la désignation reste choisie
                     st.rerun()

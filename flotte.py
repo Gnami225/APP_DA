@@ -39,6 +39,40 @@ def marque(r: dict) -> str:
     return "Non renseignée"
 
 
+FICHIER_CHASSIS = __import__("pathlib").Path(__file__).resolve().parent / "vigieflotte" / "chassis_camions.csv"
+
+
+def _nid(v) -> str:
+    return "".join(c for c in as_text(v).upper() if c.isalnum())
+
+
+def chassis_ref() -> dict[str, str]:
+    """N° de châssis des véhicules immatriculés (liste fournie par la Logistique), par immatriculation."""
+    try:
+        t = pd.read_csv(FICHIER_CHASSIS, dtype=str).fillna("")
+    except Exception:  # noqa: BLE001
+        return {}
+    return {_nid(i): as_text(c).strip() for i, c in zip(t["Immatriculation"], t["N° châssis"]) if _nid(i) and _nid(c)}
+
+
+def completer_chassis(ctx) -> int:
+    """Écrit dans le parc les n° de châssis manquants des véhicules immatriculés (rattachement par immatriculation).
+    Ne remplace jamais un n° déjà saisi. Renvoie le nombre de véhicules complétés."""
+    ref = chassis_ref()
+    p = ctx.load("PARC")
+    if not ref or not len(p) or "N° série" not in p:
+        return 0
+    maj = {}
+    for code, immat, serie in zip(p["Code_Parc"], p["Immatriculation"], p["N° série"]):
+        c = ref.get(_nid(immat))
+        if c and not as_text(serie).strip():
+            maj[as_text(code)] = {"N° série": c}
+    if maj:
+        ctx.get_store().update_many("PARC", "Code_Parc", maj)
+        ctx.refresh(False)
+    return len(maj)
+
+
 def donnees(ctx) -> pd.DataFrame:
     """Une ligne par équipement du parc, avec ses caractéristiques, son dernier état saisi et ses pièces."""
     import logistique as LG
@@ -50,6 +84,7 @@ def donnees(ctx) -> pd.DataFrame:
     j = LG.journal(ctx)
     demain = date.today() + timedelta(days=1)
     der_cpt, veille = LG._dernier_compteur(j, demain), LG._veille(j, demain)
+    chassis = chassis_ref()  # affichage complet même avant l'écriture dans le parc
     try:
         import pieces
         pe = pieces.par_engin(ctx)
@@ -61,9 +96,10 @@ def donnees(ctx) -> pd.DataFrame:
         v = veille.get(c, {})
         cpt = der_cpt.get(c)
         out.append({
-            "Code": c, "Catégorie": as_text(r.get("Catégorie")), "Famille": as_text(r.get("Famille eff")) or "Autre",
+            "Code": c, "Ancien code": as_text(r.get("Ancien code")), "Catégorie": as_text(r.get("Catégorie")), "Famille": as_text(r.get("Famille eff")) or "Autre",
             "Marque": marque(r), "Modèle / désignation": as_text(r.get("Marque / Modèle")) or as_text(r.get("Désignation engin")),
-            "Immatriculation": as_text(r.get("Immatriculation")), "N° série / châssis": as_text(r.get("N° série")),
+            "Immatriculation": as_text(r.get("Immatriculation")),
+            "N° série / châssis": as_text(r.get("N° série")) or chassis.get(_nid(r.get("Immatriculation")), ""),
             "Chantier": noms.get(as_text(r.get("Chantier")), as_text(r.get("Chantier"))) or "Non affecté",
             "Conducteur": as_text(r.get("Conducteur habituel")),
             "Puissance (kW)": pd.to_numeric(r.get("Puissance (kW)"), errors="coerce"),
@@ -85,6 +121,15 @@ def _comptes(d: pd.DataFrame, col: str) -> pd.DataFrame:
 # =========================================================================== écran
 def vue(ctx):
     import graphs as G
+    from schema import ROLES_PIECES_EDIT
+    if ctx.user.get("Rôle") in ROLES_PIECES_EDIT and not st.session_state.get("fl-chassis-ok"):
+        st.session_state["fl-chassis-ok"] = True  # une fois par session
+        try:
+            n = completer_chassis(ctx)
+            if n:
+                st.toast(f"N° de châssis ajouté(s) au parc pour {n} véhicule(s).", icon="✅")
+        except Exception as e:  # noqa: BLE001
+            st.warning(f"Châssis non écrits dans le parc ({e}). Ils restent affichés ici.")
     d = donnees(ctx)
     if not len(d):
         st.info("Le parc est vide : chargez-le dans ⚙️ Parc & tarifs.")
