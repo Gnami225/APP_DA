@@ -15,6 +15,31 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+
+def _demenagement():
+    """Ancienne adresse (Streamlit Community Cloud) : l'app a déménagé sur Render. Affiché AVANT tout autre
+    chargement : la page reste lisible même si l'ancien serveur garde en mémoire des modules d'une version
+    précédente. Secrets facultatifs de l'ancienne app : NOUVELLE_ADRESSE, RESTER_SUR_STREAMLIT_CLOUD = "oui"."""
+    if not Path(__file__).resolve().as_posix().startswith("/mount/src/"):
+        return
+    try:
+        if str(st.secrets.get("RESTER_SUR_STREAMLIT_CLOUD", "")).strip().lower() in ("1", "true", "oui"):
+            return
+        url = str(st.secrets.get("NOUVELLE_ADRESSE", "") or "").strip()
+    except Exception:  # noqa: BLE001 — pas de secrets : adresse par défaut
+        url = ""
+    url = url or "https://da-chantier-pwc.onrender.com"
+    st.set_page_config(page_title="DA Chantier PWC — nouvelle adresse", page_icon="📋")
+    st.markdown("## 📋 DA Chantier PWC")
+    st.error("**L'application a déménagé.** Cette adresse n'est plus utilisée : les données et toutes les "
+             "nouveautés sont sur la nouvelle adresse.")
+    st.link_button("➡️ Ouvrir la nouvelle adresse", url, type="primary")
+    st.caption(f"Nouvelle adresse : {url} — pensez à mettre à jour votre favori ou le raccourci de votre téléphone.")
+    st.stop()
+
+
+_demenagement()
+
 from acces import POSTES, Garde, creer_jeton, ligne_txt, lire_jeton, normalise, nouveau_code, trouve_poste
 from logic import as_text, build_da, lignes_da, fmt_date, fmt_dh, fmt_montant, is_true, maintenant, nouvel_id, send_email, to_date, to_num
 from pdf import build_pdf, find_logo
