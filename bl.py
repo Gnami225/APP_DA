@@ -18,7 +18,7 @@ import streamlit as st
 
 import documents
 import ia
-from logic import as_text, fmt_date, to_num
+from logic import as_text, fmt_date, fmt_dh, to_num
 from sourcing import _plat, meme_fournisseur
 
 TOUS_LES_BC = {"Acheteur", "Admin"}
@@ -101,9 +101,27 @@ def _date_doc(doc: dict):
 
 
 # =========================================================================== écran
+def _dernier_bl(ctx, chantier: str | None = None):
+    """Date et heure du dernier BL enregistré (du chantier, ou de toute l'entreprise)."""
+    lv = ctx.load("LIVRAISONS")
+    if chantier and len(lv):
+        lv = lv.loc[lv["Chantier"].map(as_text) == chantier]
+    lv = lv.loc[lv["Créé le"].map(as_text) != ""] if len(lv) else lv
+    if not len(lv):
+        st.caption("🕒 Aucun BL enregistré pour l'instant.")
+        return
+    d = lv.sort_values("Créé le").iloc[-1]
+    noms = ctx.refs()["chantiers"]
+    st.caption(f"🕒 Dernier BL enregistré le **{fmt_dh(d['Créé le'])}** par {as_text(d['Saisi par'])}"
+               + (f" · BL {as_text(d['N° BL'])}" if as_text(d["N° BL"]) else "")
+               + f" · BC {as_text(d['N° BC'])}"
+               + ("" if chantier else f" · {noms.get(as_text(d['Chantier']), as_text(d['Chantier']))}"))
+
+
 def onglet_bl(ctx, chantier: str | None = None):
     st.caption("Importez le bon de livraison (photo ou PDF) : l'IA le lit, retrouve le bon de commande et prépare "
                "la réception ligne à ligne. Vous vérifiez, puis enregistrez.")
+    _dernier_bl(ctx, chantier)
     if st.session_state.get("bl_msg"):
         st.success(st.session_state.pop("bl_msg"))
     if not documents.configure() and ctx.user["Rôle"] == "Admin":

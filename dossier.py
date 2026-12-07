@@ -8,47 +8,82 @@ import pandas as pd
 import streamlit as st
 
 import documents
-from logic import as_text, fmt_date, fmt_montant, to_num
+from logic import as_text, fmt_date, fmt_dh, fmt_montant, to_num
 
 
 def _chronologie(ctx, id_da: str) -> tuple[pd.DataFrame, dict]:
+    """Toutes les étapes d'une DA, horodatées à la minute : expression, visas et validations, TCP, BC, validation des
+    BC, enlèvements chez le fournisseur, livraisons / entrées en stock."""
     da = ctx.load("DA")
     d = da.loc[da["ID_DA"].map(as_text) == id_da].iloc[0].to_dict()
-    ev = [(as_text(d["Créé le"]), "DA", f"Émise par {as_text(d['Demandeur'])}", as_text(d["N° DA"]))]
+    ev = [(as_text(d["Créé le"]) or as_text(d["Date DA"]), "📝 Expression du besoin",
+           f"DA émise · priorité {as_text(d.get('Priorité')) or '—'}", as_text(d["Demandeur"]), as_text(d["N° DA"]))]
     j = ctx.load("VALIDATIONS_DA")
     for _, r in j.loc[j["ID_DA"].map(as_text) == id_da].iterrows():
-        ev.append((as_text(r["Date"]), "Validation", f"{as_text(r['Niveau'])} : {as_text(r['Décision'])} "
-                   f"({as_text(r['Par'])})" + (f" — {as_text(r['Commentaire'])}" if as_text(r["Commentaire"]) else ""),
-                   ""))
+        dec = as_text(r["Décision"])
+        ev.append((as_text(r["Date"]), ("❌ " if dec.startswith("Rejet") else "✅ ") + f"Visa {as_text(r['Niveau'])}",
+                   dec + (f" — {as_text(r['Commentaire'])}" if as_text(r["Commentaire"]) else ""),
+                   as_text(r["Par"]), ""))
+    if not len(j.loc[j["ID_DA"].map(as_text) == id_da]):  # DA anciennes, sans journal : visas lus sur la DA
+        if as_text(d.get("Visa Resp. service")):
+            ev.append((as_text(d.get("Date visa Resp. service")), "✅ Visa Resp. service", "Validée",
+                       as_text(d.get("Visa Resp. service")), ""))
+        if as_text(d.get("Validé par")):
+            ev.append((as_text(d.get("Validé le")) or as_text(d.get("Date validation")), "✅ Visa DG", "Validée",
+                       as_text(d.get("Validé par")), ""))
     tcp = ctx.load("TCP")
     tcp = tcp.loc[tcp["ID_DA"].map(as_text) == id_da]
     for _, r in tcp.iterrows():
-        ev.append((as_text(r["Créé le"]) or as_text(r["Date TCP"]), "TCP",
+        ev.append((as_text(r["Créé le"]) or as_text(r["Date TCP"]), "⚖️ Comparatif (TCP)",
                    f"{as_text(r['Fournisseurs consultés'])} → retenu(s) : {as_text(r['Fournisseur retenu'])}",
-                   as_text(r["N° TCP"])))
+                   as_text(r["Acheteur"]), as_text(r["N° TCP"])))
     bc = ctx.load("BC")
     bc = bc.loc[bc["ID_DA"].map(as_text) == id_da]
     for _, r in bc.iterrows():
-        ev.append((as_text(r["Créé le"]) or as_text(r["Date BC"]), "BC",
+        ev.append((as_text(r["Créé le"]) or as_text(r["Date BC"]), "🛒 Bon de commande",
                    f"{as_text(r['Fournisseur'])} · {fmt_montant(to_num(r['Total TTC']))} F TTC · {as_text(r['Statut'])}",
-                   as_text(r["N° BC"])))
-        if as_text(r["Date validation"]):
-            ev.append((as_text(r["Date validation"]), "Validation BC",
-                       f"{as_text(r['Statut'])} par {as_text(r['Validé par'])}", as_text(r["N° BC"])))
+                   as_text(r["Acheteur"]), as_text(r["N° BC"])))
+        if as_text(r["Date validation"]) or as_text(r.get("Validé le")):
+            ev.append((as_text(r.get("Validé le")) or as_text(r["Date validation"]), "✅ Validation BC",
+                       as_text(r["Statut"]), as_text(r["Validé par"]), as_text(r["N° BC"])))
+    ids_bc = set(bc["ID_BC"].map(as_text))
+    en = ctx.load("ENLEVEMENTS")
+    if len(en):
+        en = en.loc[en["ID_BC"].map(as_text).isin(ids_bc).astype(bool) & (en["Statut"].map(as_text) != "Annulé")]
+        for (bon, nbc), g in en.groupby([en["N° bon enlèvement"].map(as_text), en["N° BC"].map(as_text)]):
+            ev.append((as_text(g["Créé le"].iloc[0]) or as_text(g["Date"].iloc[0]), "🚛 Enlèvement fournisseur",
+                       f"{len(g)} article(s)" + (f" · bon {bon}" if bon else "")
+                       + (f" · {as_text(g['Véhicule'].iloc[0])}" if as_text(g["Véhicule"].iloc[0]) else ""),
+                       as_text(g["Saisi par"].iloc[0]), nbc))
     lv = ctx.load("LIVRAISONS")
-    lv = lv.loc[lv["ID_BC"].map(as_text).isin(set(bc["ID_BC"].map(as_text))).astype(bool)]
+    lv = lv.loc[lv["ID_BC"].map(as_text).isin(ids_bc).astype(bool)]
     for (dt, bl, nbc), g in lv.groupby([lv["Date livraison"].map(as_text), lv["N° BL"].map(as_text),
                                         lv["N° BC"].map(as_text)]):
-        ev.append((dt, "Livraison", f"{len(g)} ligne(s) reçue(s)" + (f" — BL {bl}" if bl else "")
+        quand = as_text(g["Créé le"].iloc[0]) or dt
+        ev.append((quand, "📥 Livraison / entrée en stock",
+                   f"{len(g)} ligne(s) reçue(s)" + (f" — BL {bl}" if bl else "")
+                   + (f" · livrée le {fmt_date(dt)}" if dt and fmt_date(dt) != fmt_date(quand) else "")
                    + (" — " + "; ".join(sorted(set(x for x in g["Écart"].map(as_text) if x and not x.startswith("Conforme"))))
-                      if g["Écart"].map(as_text).str.startswith(("Partiel", "Surplus")).any() else ""), nbc))
-    t = pd.DataFrame(ev, columns=["Date", "Étape", "Détail", "Pièce"])
-    t["_tri"] = t["Date"].str[:19]
-    t = t.sort_values("_tri").drop(columns="_tri")
-    t["Date"] = t["Date"].map(lambda x: fmt_date(x[:10]) + (f" {x[11:16]}" if len(x) >= 16 else ""))
+                      if g["Écart"].map(as_text).str.startswith(("Partiel", "Surplus")).any() else ""),
+                   as_text(g["Saisi par"].iloc[0]), nbc))
+    t = pd.DataFrame(ev, columns=["Date", "Étape", "Détail", "Par", "Pièce"])
+    t["_tri"] = t["Date"].map(lambda x: as_text(x)[:19])
+    t = t.sort_values("_tri", kind="mergesort").drop(columns="_tri")
+    t["Date"] = t["Date"].map(lambda x: fmt_dh(x, " · "))
     docs = ctx.load("DOCUMENTS")
     docs = docs.loc[docs["ID_DA"].map(as_text) == id_da]
-    return t, {"da": d, "tcp": tcp, "bc": bc, "docs": docs}
+    return t.reset_index(drop=True), {"da": d, "tcp": tcp, "bc": bc, "docs": docs}
+
+
+def vue_chronologie(ctx, id_da: str, key: str):
+    """Chronologie horodatée de la DA, affichée directement dans son détail."""
+    t, _ = _chronologie(ctx, id_da)
+    st.markdown(f"###### 🕒 Chronologie horodatée ({len(t)} étape(s))")
+    st.dataframe(t, hide_index=True, width="stretch", key=f"{key}-{id_da}",
+                 column_config={"Date": st.column_config.TextColumn("Date et heure", width=150),
+                                "Étape": st.column_config.TextColumn(width="medium"),
+                                "Par": st.column_config.TextColumn(width="small"),
+                                "Pièce": st.column_config.TextColumn(width="small")})
 
 
 def _image_en_pdf(octets: bytes) -> bytes:
@@ -93,9 +128,8 @@ def liasse(ctx, p: dict) -> tuple[bytes, list[str]]:
 
 def vue_dossier(ctx, id_da: str, key: str):
     key = f"{key}-{id_da}"
-    with st.expander("📁 Dossier d'achat (DA → TCP → BC → livraisons) et liasse PDF"):
+    with st.expander("📁 Documents fournisseurs et liasse PDF complète"):
         t, p = _chronologie(ctx, id_da)
-        st.dataframe(t, hide_index=True, width="stretch")
         if len(p["docs"]):
             st.markdown("###### Documents fournisseurs")
             lab = dict(zip(p["docs"]["ID_Document"].map(as_text),

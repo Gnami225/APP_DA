@@ -23,7 +23,7 @@ import pandas as pd
 import streamlit as st
 
 import ia
-from logic import as_text, fmt_date, fmt_montant, maintenant, nouvel_id, to_date, to_num
+from logic import as_text, fmt_date, fmt_dh, fmt_montant, maintenant, nouvel_id, to_date, to_num
 from schema import TYPES_MOUVEMENT
 
 
@@ -47,13 +47,15 @@ def _signe(type_) -> int:
 def _mouvements(version, _ctx) -> pd.DataFrame:
     m = _ctx.load("STOCK_MOUVEMENTS").copy()
     if not len(m):
-        return pd.DataFrame(columns=list(m.columns) + ["q", "cle", "d"])
+        return pd.DataFrame(columns=list(m.columns) + ["q", "cle", "d", "ts", "hist"])
     m["q"] = [abs(to_num(q)) * _signe(t) if _signe(t) else to_num(q) for q, t in zip(m["Quantité"], m["Type"])]
     m["cle"] = [_cle(c, d, r) for c, d, r in zip(m["Code Article"], m["Désignation"], m["Référence"])]
     m["d"] = pd.to_datetime(m["Date"].map(to_date), errors="coerce")
     m["Magasin"] = m["Magasin"].map(as_text)
     # mouvements « historiques » (fiches anciennes importées) : comptent dans les statistiques, pas dans le stock
     m["hist"] = m["Historique"].map(as_text).eq("Oui") if "Historique" in m else False
+    # horodatage de l'enregistrement (date + heure) ; à défaut, la date du mouvement
+    m["ts"] = pd.to_datetime(m["Créé le"].map(as_text).str[:19], errors="coerce", format="mixed").fillna(m["d"])
     return m
 
 
@@ -71,12 +73,14 @@ def _stock(version, _ctx) -> pd.DataFrame:
     m = _mouvements(version, _ctx)
     if not len(m):
         return pd.DataFrame(columns=["Magasin", "cle", "Code Article", "Désignation", "Référence", "Unité", "Stock",
-                                     "Sorties 30 j", "Dernier mouvement"])
+                                     "Sorties 30 j", "Dernier mouvement", "Mis à jour le", "Mis à jour par",
+                                     "Dernière opération"])
     d30 = pd.Timestamp(date.today() - timedelta(days=30))
     m = m.loc[~m["hist"]].sort_values("d")
     if not len(m):
         return pd.DataFrame(columns=["Magasin", "cle", "Code Article", "Désignation", "Référence", "Unité", "Stock",
-                                     "Sorties 30 j", "Dernier mouvement"])
+                                     "Sorties 30 j", "Dernier mouvement", "Mis à jour le", "Mis à jour par",
+                                     "Dernière opération"])
     g = m.groupby(["Magasin", "cle"], sort=False)
     t = g.agg(**{"Code Article": ("Code Article", "last"), "Désignation": ("Désignation", "last"),
                  "Référence": ("Référence", "last"), "Unité": ("Unité", "last"), "Stock": ("q", "sum"),
@@ -84,6 +88,12 @@ def _stock(version, _ctx) -> pd.DataFrame:
     s30 = (m.loc[(m["d"] >= d30) & (m["Type"].map(as_text) == "Sortie")].groupby(["Magasin", "cle"])["q"].sum() * -1)
     t["Sorties 30 j"] = [float(s30.get((a, b), 0.0)) for a, b in zip(t["Magasin"], t["cle"])]
     t["Stock"] = t["Stock"].round(3)
+    # dernière mise à jour de chaque article : l'enregistrement le plus récent (date et heure, auteur, opération)
+    der = m.sort_values("ts", kind="mergesort").groupby(["Magasin", "cle"], sort=False).tail(1).set_index(["Magasin", "cle"])
+    k = list(zip(t["Magasin"], t["cle"]))
+    t["Mis à jour le"] = [der.at[x, "ts"] for x in k]
+    t["Mis à jour par"] = [as_text(der.at[x, "Saisi par"]) for x in k]
+    t["Dernière opération"] = [f"{as_text(der.at[x, 'Type'])} {abs(to_num(der.at[x, 'Quantité'])):g}" for x in k]
     return t
 
 
@@ -181,6 +191,7 @@ def onglet_magasin(ctx, magasin: str | None = None):
     st.markdown(f"📦 **{int((t['Stock'] > 0).sum())}** article(s) en stock · 🔴 **{int((t['Stock'] <= 0).sum())}** à zéro "
                 f"· 🟠 **{n_bas}** sous le seuil · 🚛 **{en_route}** BC enlevé(s) par la logistique, en route "
                 f"· 🚚 **{_nb_bc_attendus(ctx, mag)}** BC attendu(s) · 🔁 **{nt}** transfert(s) à recevoir")
+    bandeau_imports(ctx, mag)
     if st.session_state.get("mag_msg"):
         st.success(st.session_state.pop("mag_msg"))
     vues = ["📥 Réception", "📤 Sortie", "📦 Mon stock", "📊 Tableau de bord", "📄 Fiches (IA)", "🔁 Transfert",
@@ -240,9 +251,10 @@ def _mon_stock(ctx, mag):
     fs = st.pills("Statut", SP.STATUTS, selection_mode="multi", key=f"mag-st-{mag}", label_visibility="collapsed")
     if fs:
         v = v.loc[v["Statut"].isin(fs)]
-    v["Dernier mouvement"] = v["Dernier mouvement"].map(lambda x: fmt_date(x) if pd.notna(x) else "")
-    st.dataframe(v[["Statut", "Désignation", "Référence", "Stock", "Seuil", "Unité", "Sorties 30 j", "Couverture (j)",
-                    "Famille", "Dernier mouvement", "Code Article"]].sort_values(["Désignation", "Référence"]),
+    v["Mis à jour le"] = v["Mis à jour le"].map(fmt_dh)
+    st.dataframe(v[["Statut", "Désignation", "Référence", "Stock", "Unité", "Mis à jour le", "Dernière opération",
+                    "Mis à jour par", "Seuil", "Sorties 30 j", "Couverture (j)", "Famille", "Code Article"]]
+                 .sort_values(["Désignation", "Référence"]),
                  hide_index=True, width="stretch",
                  column_config={"Stock": st.column_config.NumberColumn(format="%g"),
                                 "Seuil": st.column_config.NumberColumn(format="%g", help="Seuil de sécurité"),
@@ -252,10 +264,13 @@ def _mon_stock(ctx, mag):
                "🟠 Sous le seuil : à réapprovisionner — voir 📊 Tableau de bord.")
     with st.expander("Historique des mouvements"):
         m = mouvements(ctx)
-        m = m.loc[m["Magasin"] == mag].sort_values("Créé le", ascending=False).head(300)
-        st.dataframe(m[["Date", "Type", "Désignation", "Référence", "Quantité", "Unité", "Code_Parc", "Bénéficiaire",
-                        "Motif", "N° BC", "N° BL", "Saisi par"]].assign(Date=m["Date"].map(fmt_date)),
-                     hide_index=True, width="stretch")
+        m = m.loc[m["Magasin"] == mag].sort_values("ts", ascending=False).head(300)
+        st.dataframe(m.assign(Date=m["Date"].map(fmt_date), **{"Enregistré le": m["ts"].map(fmt_dh)})
+                     [["Enregistré le", "Date", "Type", "Désignation", "Référence", "Quantité", "Unité", "Code_Parc",
+                       "Bénéficiaire", "Motif", "N° BC", "N° BL", "Source", "Saisi par"]],
+                     hide_index=True, width="stretch",
+                     column_config={"Date": st.column_config.TextColumn("Date du mouvement"),
+                                    "Enregistré le": st.column_config.TextColumn("Enregistré le (date et heure)")})
     def _xls(t=t) -> bytes:  # fabriqué seulement au clic
         buf = io.BytesIO()
         t.drop(columns=["cle"]).to_excel(buf, index=False, sheet_name="STOCK")
@@ -401,15 +416,46 @@ def _transferts_a_recevoir(ctx, mag) -> pd.DataFrame:
 
 
 def _transferts(ctx, mag):
+    import transferts as TR
     noms = ctx.refs()["chantiers"]
     arr = _transferts_a_recevoir(ctx, mag)
+    dernier = st.session_state.get("mag_tr_dernier")
+    if dernier:
+        c1, c2 = st.columns([3, 1], vertical_alignment="center")
+        c1.caption("La fiche de transfert du dernier envoi / de la dernière réception est prête à imprimer.")
+        with c2:
+            TR.bouton_pdf(ctx, dernier, f"mag-tr-der-{dernier}", "📄 Imprimer la fiche", primaire=True)
+    n_arr = arr["ID_Transfert"].nunique() if len(arr) else 0
+    libs = {"recevoir": f"📥 À recevoir ({n_arr})", "envoyer": "📤 Envoyer", "importer": "📄 Importer une fiche",
+            "historique": "🗂️ Historique et fiches"}
+    defaut = "recevoir" if n_arr else "envoyer"
+    v = st.segmented_control("Transferts", list(libs), format_func=libs.get,
+                             default=None if f"mag-tr-vue-{mag}" in st.session_state else defaut,
+                             key=f"mag-tr-vue-{mag}", label_visibility="collapsed") or defaut
+    if v == "importer":
+        TR.vue_import(ctx, mag)
+        return
+    if v == "historique":
+        TR.vue_historique(ctx, mag)
+        return
+    if v == "recevoir":
+        _transferts_recevoir(ctx, mag, arr, noms)
+        return
+    _transferts_envoyer(ctx, mag, noms)
+
+
+def _transferts_recevoir(ctx, mag, arr, noms):
+    if not len(arr):
+        st.info("Aucun transfert en attente de réception.")
+        return
     if len(arr):
         st.markdown(f"##### 📥 Transferts à recevoir ({arr['ID_Transfert'].nunique()})")
         for idt, g in arr.groupby("ID_Transfert"):
             src = as_text(g["Magasin"].iloc[0])
             with st.container(border=True):
-                st.caption(f"De {noms.get(src, src)} · envoyé le {fmt_date(g['Date'].iloc[0])} par "
-                           f"{as_text(g['Saisi par'].iloc[0])}")
+                st.caption(f"De {noms.get(src, src)} · envoyé le {fmt_dh(g['ts'].min())} par "
+                           f"{as_text(g['Saisi par'].iloc[0])}"
+                           + (f" · fiche papier n° {as_text(g['N° bon'].iloc[0])}" if as_text(g["N° bon"].iloc[0]) else ""))
                 e = pd.DataFrame({"ID": g["ID_Mouvement"].values, "Désignation": g["Désignation"].values,
                                   "Référence": g["Référence"].values, "Unité": g["Unité"].values,
                                   "Envoyé": g["Quantité"].map(to_num).values, "Reçu": g["Quantité"].map(to_num).values})
@@ -428,7 +474,11 @@ def _transferts(ctx, mag):
                     s.update_many("STOCK_MOUVEMENTS", "ID_Mouvement", {i: {"Statut": "Reçu"} for i in g["ID_Mouvement"]})
                     ctx.refresh(False)
                     st.session_state.mag_msg = "Transfert reçu : stock mis à jour."
+                    st.session_state.mag_tr_dernier = idt
                     st.rerun()
+
+
+def _transferts_envoyer(ctx, mag, noms):
     st.markdown("##### 📤 Envoyer vers un autre magasin")
     t = stock(ctx, mag)
     t = t.loc[t["Stock"] > 0]
@@ -444,7 +494,10 @@ def _transferts(ctx, mag):
     e = pd.DataFrame({"cle": sel, "Article": [lab[c] for c in sel], "Quantité": 0.0})
     ed = st.data_editor(e, hide_index=True, width="stretch", key=f"mag-tr-ed-{mag}-{len(sel)}",
                         disabled=["Article"], column_config={"cle": None})
-    motif = st.text_input("Motif", key=f"mag-tr-mot-{mag}")
+    c1, c2, c3 = st.columns([2, 1, 1])
+    motif = c1.text_input("Motif", key=f"mag-tr-mot-{mag}")
+    veh = c2.text_input("Véhicule", key=f"mag-tr-veh-{mag}", placeholder="code parc / immat.")
+    chf = c3.text_input("Chauffeur", key=f"mag-tr-chf-{mag}")
     dispo = dict(zip(t["cle"], t["Stock"]))
     trop = [lab[c] for c, q in zip(ed["cle"], ed["Quantité"]) if to_num(q) > dispo[c] + 1e-9]
     for x in trop:
@@ -455,14 +508,17 @@ def _transferts(ctx, mag):
         idt = nouvel_id(8)
         par = t.set_index("cle")
         rows = [_mvt(ctx, mag, "Sortie transfert", {**par.loc[c].to_dict(), "Code Article": par.loc[c, "Code Article"]},
-                     to_num(q), ID_Transfert=idt, Statut="En transit",
+                     to_num(q), ID_Transfert=idt, Statut="En transit", Code_Parc=veh.strip().upper(),
+                     Bénéficiaire=chf.strip(),
                      **{"Magasin lié": dest, "Motif": motif.strip() or "Transfert",
                         "Valeur unitaire": _valeur_unitaire(ctx, par.loc[c, "Code Article"], par.loc[c, "Désignation"],
                                                             par.loc[c, "Référence"], par.loc[c, "Unité"])})
                 for c, q in zip(ok["cle"], ok["Quantité"])]
         ctx.get_store().append("STOCK_MOUVEMENTS", rows)
         ctx.refresh(False)
-        st.session_state.mag_msg = f"Transfert envoyé à {noms.get(dest, dest)} : en attente de sa confirmation."
+        st.session_state.mag_msg = (f"Transfert envoyé à {noms.get(dest, dest)} : en attente de sa confirmation. "
+                                    "Imprimez la fiche de transfert pour le chauffeur.")
+        st.session_state.mag_tr_dernier = idt
         st.rerun()
 
 
@@ -574,7 +630,8 @@ def _inventaire(ctx, mag):
 def vue_stocks(ctx):
     import stock_pilotage as SP
     n = SP.nb_a_traiter(ctx)
-    vues = ["📊 Tableau de bord", "📦 Stock détaillé", "🛡️ Seuils de sécurité"]
+    vues = ["📊 Tableau de bord", "📦 Stock détaillé", "🛡️ Seuils de sécurité", "🔁 Transferts",
+            "🕒 Imports et mises à jour"]
     if ctx.user["Rôle"] == "Admin":
         vues.append("🏬 Agir sur un magasin")
     v = st.segmented_control("Stocks", vues, default=None if "stk-vue" in st.session_state else vues[0],
@@ -588,6 +645,13 @@ def vue_stocks(ctx):
                              placeholder="Choisir le magasin…")
         if cible:
             onglet_magasin(ctx, cible)
+        return
+    if v == "🔁 Transferts":
+        import transferts as TR
+        TR.vue_historique(ctx)
+        return
+    if v == "🕒 Imports et mises à jour":
+        vue_imports(ctx)
         return
     if v == vues[0]:
         SP.tableau_de_bord(ctx)
@@ -626,10 +690,10 @@ def _stock_detaille(ctx):
         if fs:
             v = v.loc[v["Statut"].isin(fs)]
         st.dataframe(v.assign(Magasin=v["Magasin"].map(lambda c: noms.get(c, c)),
-                              **{"Dernier mouvement": v["Dernier mouvement"].map(lambda x: fmt_date(x) if pd.notna(x) else "")})
+                              **{"Mis à jour le": v["Mis à jour le"].map(fmt_dh)})
                      [["Statut", "Magasin", "Famille", "Désignation", "Référence", "Stock", "Seuil", "Unité",
-                       "Couverture (j)", "Sorties 30 j", "PU moyen", "Valeur (F)", "Dernier mouvement", "Règle",
-                       "Code Article"]].sort_values(["Magasin", "Désignation"]),
+                       "Couverture (j)", "Sorties 30 j", "PU moyen", "Valeur (F)", "Mis à jour le", "Mis à jour par",
+                       "Dernière opération", "Règle", "Code Article"]].sort_values(["Magasin", "Désignation"]),
                      hide_index=True, width="stretch",
                      column_config={"Valeur (F)": st.column_config.NumberColumn(format="localized"),
                                     "PU moyen": st.column_config.NumberColumn(format="localized"),
@@ -657,3 +721,75 @@ def _stock_detaille(ctx):
                          .assign(Date=lambda x: x["Date"].map(fmt_date), Magasin=lambda x: x["Magasin"].map(lambda c: noms.get(c, c))),
                          hide_index=True, width="stretch")
 
+
+# =========================================================================== derniers imports / mises à jour
+IMPORTS = {  # libellé : (types de mouvement, sources, colonne de pièce)
+    "📥 Dernier BL réceptionné": ({"Entrée réception"}, None, "N° BL"),
+    "📄 Dernière fiche de tenue de stock": (None, {"Fiche lue par IA"}, "N° bon"),
+    "🔁 Dernière fiche de transfert": ({"Sortie transfert", "Entrée transfert"}, {"Fiche de transfert (IA)"}, "N° bon"),
+    "🔁 Dernier transfert": ({"Sortie transfert", "Entrée transfert"}, None, ""),
+    "📋 Dernier inventaire": ({"Stock initial", "Ajustement inventaire"}, None, ""),
+    "📤 Dernière sortie": ({"Sortie"}, None, "Code_Parc"),
+    "🕒 Dernière mise à jour": (None, None, "Type"),
+}
+
+
+def derniers_imports(ctx, mag: str | None = None) -> pd.DataFrame:
+    """Par magasin : date et heure du dernier BL, de la dernière fiche de stock / de transfert importée, du dernier
+    inventaire, de la dernière sortie et du dernier mouvement, avec l'auteur."""
+    m = mouvements(ctx)
+    noms = ctx.refs()["chantiers"]
+    mags = [mag] if mag else sorted(set(m["Magasin"]) if len(m) else set())
+    out = []
+    for g in mags:
+        x = m.loc[m["Magasin"] == g] if len(m) else m
+        r = {"Magasin": g, "Nom": noms.get(g, g)}
+        for lib, (types, sources, piece) in IMPORTS.items():
+            y = x
+            if types is not None:
+                y = y.loc[y["Type"].map(as_text).isin(types)]
+            if sources is not None:
+                y = y.loc[y["Source"].map(as_text).isin(sources)]
+            if not len(y):
+                r[lib], r[lib + " (ts)"] = "", pd.NaT
+                continue
+            d = y.sort_values("ts").iloc[-1]
+            pc = as_text(d.get(piece)) if piece else ""
+            r[lib] = fmt_dh(d["ts"]) + f" · {as_text(d['Saisi par'])}" + (f" · {pc}" if pc else "")
+            r[lib + " (ts)"] = d["ts"]
+        der = r.get("🕒 Dernière mise à jour (ts)")
+        r["Jours sans mise à jour"] = (pd.Timestamp.now() - der).days if pd.notna(der) else None
+        out.append(r)
+    return pd.DataFrame(out)
+
+
+def bandeau_imports(ctx, mag: str):
+    """Une ligne discrète : quand les pièces du magasin ont été enregistrées pour la dernière fois."""
+    t = derniers_imports(ctx, mag)
+    if not len(t):
+        return
+    r = t.iloc[0]
+    morceaux = []
+    for lib in ("📥 Dernier BL réceptionné", "📄 Dernière fiche de tenue de stock", "🔁 Dernière fiche de transfert",
+                "📋 Dernier inventaire"):
+        court = lib.split(" ", 1)[1].replace("Dernier ", "").replace("Dernière ", "")
+        morceaux.append(f"{lib.split(' ')[0]} {court} : **{r[lib].split(' · ')[0] or 'jamais'}**")
+    st.caption("🕒 " + " · ".join(morceaux))
+
+
+def vue_imports(ctx):
+    """Stocks › Imports et mises à jour : fraîcheur des données de chaque magasin."""
+    t = derniers_imports(ctx)
+    if not len(t):
+        st.info("Aucun mouvement de stock pour l'instant.")
+        return
+    st.caption("Date et heure du dernier enregistrement de chaque pièce, par magasin, avec son auteur. Un magasin "
+               "sans mise à jour depuis plus de 7 jours est signalé 🟠 (plus de 30 jours : 🔴).")
+    v = t.copy()
+    v.insert(0, "État", ["🔴" if j is not None and j > 30 else ("🟠" if j is not None and j > 7 else "🟢")
+                         for j in v["Jours sans mise à jour"]])
+    cols = ["État", "Nom", "Jours sans mise à jour"] + list(IMPORTS)
+    st.dataframe(v[cols].sort_values("Jours sans mise à jour", ascending=False, na_position="first"),
+                 hide_index=True, width="stretch",
+                 column_config={"Nom": st.column_config.TextColumn("Magasin"),
+                                "Jours sans mise à jour": st.column_config.NumberColumn(format="%d j")})

@@ -78,6 +78,15 @@ TABLES = {
     "SITUATIONS": ["ID_Situation", "Chantier", "N° situation", "Période du", "Période au", "Cumul HT",
                    "Précédent HT", "Montant période HT", "Retenue garantie", "Remboursement avance",
                    "Net HT", "TVA", "Net TTC", "Avancement %", "Établie le", "Établie par", "Statut"],
+    # pièces administratives de la flotte (ex-VigieFlotte) : une ligne par véhicule et par type de pièce
+    "PIECES_PARC": ["ID_Piece", "Code_Parc", "Type pièce", "Détenue", "Échéance", "N° pièce", "Dernier renouvellement",
+                    "Notes", "Mis à jour le", "Mis à jour par"],
+    # historique : chaque renouvellement / modification, avec montant payé et justificatif (budget, traçabilité)
+    "PIECES_HISTO": ["ID_Histo", "Date", "Code_Parc", "Type pièce", "Action", "Ancienne échéance", "Nouvelle échéance",
+                     "Détenue", "Montant (F)", "Date paiement", "ID_Document", "Lien", "Par", "Notes"],
+    # autorisations de circulation porte-chars, par couple tracteur + remorque (cycle 6 mois)
+    "PORTE_CHARS": ["ID_Couple", "Véhicule A", "Véhicule B", "Échéance", "Notes", "Actif", "Mis à jour le",
+                    "Mis à jour par"],
     # consommation de l'API Claude (estimation par appel)
     "CONSO_IA": ["Date", "Utilisateur", "Fonction", "Modèle", "Jetons entrée", "Jetons sortie", "Recherches web",
                  "Coût estimé $"],
@@ -145,6 +154,7 @@ ROLES_STOCK_VUE = {"Admin", "Direction", "Acheteur"}
 ROLES_LOG = {"Logistique", "Admin"}
 ROLES_LOG_SAISIE = ROLES_LOG | {"Pointeur"}
 ROLES_LOG_VUE = ROLES_LOG_SAISIE | {"Direction"}
+ROLES_PIECES_EDIT = ROLES_LOG  # pièces administratives : Logistique et Admin modifient, la Direction consulte
 TABLES_A_LA_DEMANDE = ("LOG_JOURNAL", "LOG_ETATS", "LOG_RAPPORTS")
 # suivi des travaux : réservé aux conducteurs de travaux (leur(s) chantier(s)), au directeur technique et aux
 # administrateurs (tous les chantiers)
@@ -192,6 +202,9 @@ PARAMETRES_DEFAUT = {  # valeurs initiales, modifiables dans Administration > Pa
     "Préfixe état logistique": "EFL-",
     "Logistique : délai d'enlèvement (jours)": "7",
     "Interface : animations": "Oui",  # « Non » coupe les animations (poste ou téléphone trop lent)
+    "Pièces : horizon d'alerte (jours)": "60",
+    "Pièces : alerte e-mail du lundi": "Oui",
+    "Pièces : destinataires supplémentaires": "",  # adresses séparées par des virgules, en plus de Logistique et Admin
     "Familles sans alerte prix": "TRANSPORT & LOGISTIQUE; FRAIS ADMIN. VÉHICULES; RÉPARATIONS & ENTRETIEN ENGINS; "
                                  "LOCATION ENGINS & MATÉRIEL",
 }

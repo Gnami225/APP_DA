@@ -269,8 +269,8 @@ def onglet_logistique(ctx):
     if role in ROLES_LOG_SAISIE:
         vues.append("📝 Saisie du jour")
     if role != "Pointeur":
-        vues += ["🚚 Bons à enlever", "🧾 Compte rendu", "⛽ Carburant", "💰 Facturation interne",
-                 "📊 Tableau de bord"]
+        vues += ["🚚 Bons à enlever", "🛡️ Pièces administratives", "🧾 Compte rendu", "⛽ Carburant",
+                 "💰 Facturation interne", "📊 Tableau de bord"]
     if role in ROLES_LOG:
         vues.append("⚙️ Parc & tarifs")
     if not len(parc(ctx)) and role in ROLES_LOG:
@@ -284,7 +284,8 @@ def onglet_logistique(ctx):
         st.caption("Choisissez une vue : compte rendu du jour, carburant, facturation interne ou tableau de bord.")
         return
     import enlevements
-    {"📝 Saisie du jour": _vue_saisie, "🚚 Bons à enlever": enlevements.vue_bons, "🧾 Compte rendu": _vue_rapport, "⛽ Carburant": _vue_carburant,
+    import pieces
+    {"📝 Saisie du jour": _vue_saisie, "🚚 Bons à enlever": enlevements.vue_bons, "🛡️ Pièces administratives": pieces.vue, "🧾 Compte rendu": _vue_rapport, "⛽ Carburant": _vue_carburant,
      "💰 Facturation interne": _vue_facturation, "📊 Tableau de bord": _vue_tableau,
      "⚙️ Parc & tarifs": _vue_parc}[vue](ctx)
 
@@ -479,6 +480,7 @@ def _vue_saisie(ctx):
         st.session_state[cle_etat] = _recalculer(d2, eqs, p, dernier)
         st.session_state[cle_v] = v + 1
 
+    _alerte_pieces(ctx, st.session_state[cle_etat])
     mode = st.segmented_control("Mode de saisie", ["⚡ Saisie rapide", "📋 Tableau complet"],
                                 default="⚡ Saisie rapide", key="log-mode", label_visibility="collapsed")
     if mode != "📋 Tableau complet":
@@ -559,6 +561,23 @@ def _vue_saisie(ctx):
 
 LIB_STATUT = {"En activité": "✅ Travaille", "À disposition": "🟡 À dispo", "En panne": "🔧 Panne",
               "Au garage": "🏭 Garage", "Non affecté": "— Non affecté"}
+
+
+def _alerte_pieces(ctx, df: pd.DataFrame):
+    """Saisie du soir : signale discrètement un véhicule en activité dont l'assurance ou la visite technique est
+    expirée (pièces administratives)."""
+    try:
+        import pieces
+        pe = pieces.par_engin(ctx)
+    except Exception:  # noqa: BLE001 — jamais bloquant pour la saisie
+        return
+    if not len(df) or not pe:
+        return
+    act = df.loc[df["Statut jour"].map(as_text) == ACTIF, "Code_Parc"] if "Statut jour" in df else df["Code_Parc"]
+    pb = [f"{c} ({', '.join(pe[c]['bloquantes']).lower()})" for c in act if pe.get(c, {}).get("bloquantes")]
+    if pb:
+        st.caption(f"🛡️ {len(pb)} véhicule(s) en activité avec une pièce expirée : " + ", ".join(pb[:6])
+                   + (" …" if len(pb) > 6 else "") + " — voir 🛡️ Pièces administratives.")
 
 
 def _saisie_rapide(k: str, df: pd.DataFrame, eqs: dict, dernier: dict, veille: dict, p: dict, cle_etat: str,
@@ -1384,7 +1403,7 @@ def rapport_periode_excel(D: dict) -> bytes:
 
 
 # =========================================================================== 6. parc et tarifs
-LOG_VERSION = "06/12/2026 — motion design (transitions, chiffres animés), recherche rapide, accélération"
+LOG_VERSION = "07/12/2026 — pièces administratives de la flotte (ex-VigieFlotte), horodatage, transferts"
 
 
 def _vue_parc(ctx):
@@ -1461,6 +1480,12 @@ def _editer_parc(ctx, admin: bool):
     v["Conso théorique"] = pd.to_numeric(v["Conso théorique"].map(_f), errors="coerce")
     for c in ("Tarif interne (F)", "Coût fixe / jour (F)"):
         v[c] = pd.to_numeric(v[c].map(_f), errors="coerce")
+    try:  # voyant des pièces administratives (lecture seule)
+        import pieces
+        pe = pieces.par_engin(ctx)
+        v.insert(1, "Pièces", [f"{pe[c]['voyant']} {pe[c]['resume']}" if c in pe else "" for c in v["Code_Parc"]])
+    except Exception:  # noqa: BLE001
+        pass
     fc1, fc2 = st.columns(2)
     f_ch = fc1.selectbox("Filtrer par chantier", ["(tous)"] + list(chs), format_func=lambda c: chs.get(c, c),
                          key="logp-fch")
@@ -1474,10 +1499,12 @@ def _editer_parc(ctx, admin: bool):
                + ("" if admin else "(tarifs et coûts : administrateur uniquement)."))
     vv = st.session_state.get("logp-v", 0)
     ed = st.data_editor(v, hide_index=True, width="stretch", num_rows="fixed", key=f"logp-ed-{f_ch}-{f_cat}-{vv}",
-                        disabled=["Code_Parc", "Source conso"] + ([] if admin else ["Tarif interne (F)", "Unité tarif",
+                        disabled=["Code_Parc", "Source conso", "Pièces"] + ([] if admin else ["Tarif interne (F)", "Unité tarif",
                                                                                     "Coût fixe / jour (F)"]),
                         column_config={
                             "Code_Parc": st.column_config.TextColumn("Code", pinned=True),
+                            "Pièces": st.column_config.TextColumn("Pièces admin.", width="medium",
+                                                                  help="🔴 expirée · 🟠 à renouveler · 🟢 à jour"),
                             "Catégorie": st.column_config.SelectboxColumn(options=cats),
                             "Chantier": st.column_config.SelectboxColumn(options=[""] + list(chs)),
                             "Unité compteur": st.column_config.SelectboxColumn(options=[""] + log_ref.UNITES_COMPTEUR),

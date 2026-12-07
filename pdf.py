@@ -14,7 +14,7 @@ from reportlab.platypus import (KeepTogether, Image, Paragraph, SimpleDocTemplat
                                 TableStyle)
 
 import pandas as pd
-from logic import as_text, fmt_date, to_num
+from logic import as_text, fmt_date, fmt_dh, to_num
 
 NOIR = colors.black  # fiche 100 % noir sur blanc : aucun aplat, économie d'encre
 GRID = colors.black
@@ -180,10 +180,10 @@ def build_pdf(da: dict, lignes: list[dict], refs: dict) -> bytes:
 
         # ---- visas
         titre_visas = Paragraph("VISAS", _s["sec"])
-        v_dem = _p(f"Nom : {as_text(da.get('Demandeur'))}\nDate : {fmt_date(da.get('Date DA'))}\nSignature :")
+        v_dem = _p(f"Nom : {as_text(da.get('Demandeur'))}\nDate : {fmt_dh(as_text(da.get('Créé le')) or da.get('Date DA'))}\nSignature :")
         visa_resp = as_text(da.get("Visa Resp. service"))
         v_resp = _p(f"Nom : {visa_resp or as_text(da.get('Responsable'))}\n"
-                    f"Date : {fmt_date(da.get('Date visa Resp. service'))}\n"
+                    f"Date : {fmt_dh(da.get('Date visa Resp. service'))}\n"
                     + ("Validé à distance" if visa_resp else "Signature :"))
         dg_ok = statut in ("Validée DG", "Validée")
         qualite = as_text(da.get("Validé en tant que"))
@@ -191,7 +191,7 @@ def build_pdf(da: dict, lignes: list[dict], refs: dict) -> bytes:
             v_val = _cachet_direction(da, "VALIDÉE", "cell")
         else:
             v_val = _p(f"Nom : {as_text(da.get('Validé par')) if dg_ok else ''}\n"
-                       f"Date : {fmt_date(da.get('Date validation')) if dg_ok else ''}\n"
+                       f"Date : {fmt_dh(as_text(da.get('Validé le')) or da.get('Date validation')) if dg_ok else ''}\n"
                        + ("Validé à distance" if dg_ok else "Signature :"))
         visas = Table([[_p(h, "th") for h in ["LE DEMANDEUR", "VISA RESPONSABLE DU SERVICE",
                                                "VALIDATION DIRECTION GÉNÉRALE"]],
@@ -840,4 +840,80 @@ def build_situation_pdf(info: dict, r: dict, param: dict) -> bytes:
             _p(f"Avancement cumulé du marché : {r['avancement'] * 100:.2f} %".replace(".", ","), "bc_l"),
             Spacer(1, 5 * mm), KeepTogether(_signatures_travaux(W))]
     doc.build(els, onFirstPage=_pied_pwc(societe, num), onLaterPages=_pied_pwc(societe, num))
+    return buf.getvalue()
+
+
+# =========================================================================== fiche de transfert entre magasins
+def build_transfert_pdf(info: dict, lignes: list[dict], param: dict) -> bytes:
+    """Fiche de transfert : magasin de départ → magasin d'arrivée, quantités envoyées / reçues, horodatages,
+    signatures (expéditeur, transporteur, destinataire)."""
+    buf = io.BytesIO()
+    societe = as_text(param.get("Nom Société")) or "PUBLIC WORK CONTRACTOR (PWC)"
+    numero = as_text(info.get("numero"))
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=10 * mm, rightMargin=10 * mm, topMargin=11 * mm,
+                            bottomMargin=12 * mm, title=numero, author=societe)
+    W = 190 * mm
+    statut = as_text(info.get("statut"))
+    els = [_entete_log(param, "FICHE DE TRANSFERT DE MATÉRIEL", f"N°<br/>{_esc(numero)}", W), Spacer(1, 3 * mm)]
+    bloc = [[_p("MAGASIN DE DÉPART", "th"), _p("MAGASIN D'ARRIVÉE", "th")],
+            [_p(f"{as_text(info.get('depart'))}\nEnvoyé le {as_text(info.get('envoye_le'))}\n"
+                f"par {as_text(info.get('envoye_par'))}", "bc_l"),
+             _p(f"{as_text(info.get('arrivee'))}\n"
+                + (f"Reçu le {as_text(info.get('recu_le'))}\npar {as_text(info.get('recu_par'))}"
+                   if as_text(info.get("recu_le")) else "En attente de réception"), "bc_l")]]
+    t = Table(bloc, colWidths=[W / 2] * 2)
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    els += [t, Spacer(1, 2 * mm)]
+    det = " &nbsp;&nbsp; ".join(x for x in [
+        f"<b>Statut :</b> {_esc(statut)}" if statut else "",
+        f"<b>Motif :</b> {_esc(as_text(info.get('motif')))}" if as_text(info.get("motif")) else "",
+        f"<b>Fiche papier n° :</b> {_esc(as_text(info.get('fiche')))}" if as_text(info.get("fiche")) else "",
+        f"<b>Véhicule :</b> {_esc(as_text(info.get('vehicule')))}" if as_text(info.get("vehicule")) else "",
+        f"<b>Chauffeur :</b> {_esc(as_text(info.get('chauffeur')))}" if as_text(info.get("chauffeur")) else ""] if x)
+    if det:
+        els += [Paragraph(det, _s["bc_l"]), Spacer(1, 2 * mm)]
+    cols = ["N°", "Désignation", "Référence", "Unité", "Envoyé", "Reçu", "Écart", "Valeur (F)"]
+    cw = [8, 62, 34, 14, 17, 17, 15, 23]
+    rows, total = [], 0.0
+    for i, l in enumerate(lignes, 1):
+        env, rec = to_num(l.get("envoye")), l.get("recu")
+        val = env * to_num(l.get("pu"))
+        total += val
+        ecart = "" if rec in (None, "") else f"{to_num(rec) - env:+g}".replace("+0", "0")
+        rows.append([str(i), as_text(l.get("designation")), as_text(l.get("reference")), as_text(l.get("unite")),
+                     f"{env:g}", "" if rec in (None, "") else f"{to_num(rec):g}", ecart, fmt_montant(val) if val else ""])
+    rows.append(["", f"TOTAL ({len(lignes)} article(s))", "", "", "", "", "", fmt_montant(total) if total else ""])
+    els.append(_tableau_log(cols, rows, [c * mm for c in cw], aligne_droite={4, 5, 6, 7}, gras_derniere=True))
+    sig = Table([[_p("Le magasinier expéditeur", "bc_cb"), _p("Le transporteur / chauffeur", "bc_cb"),
+                  _p("Le magasinier destinataire", "bc_cb")], ["", "", ""]],
+                colWidths=[W / 3] * 3, rowHeights=[8 * mm, 24 * mm])
+    sig.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID)]))
+    els += [Spacer(1, 5 * mm), KeepTogether(sig),
+            Spacer(1, 2 * mm), _p(f"Édité le {as_text(info.get('edite_le'))} — document généré par l'application "
+                                  "DA Chantier PWC.", "bc_l")]
+    doc.build(els, onFirstPage=_pied_pwc(societe, numero), onLaterPages=_pied_pwc(societe, numero))
+    return buf.getvalue()
+
+
+# =========================================================================== pièces administratives de la flotte
+def build_pieces_pdf(param: dict, kpi: list[tuple[str, str]], lignes: list[list], horizon: int, edite_le: str) -> bytes:
+    """État des pièces administratives : indicateurs, puis pièces expirées ou à renouveler (les plus urgentes
+    d'abord)."""
+    buf = io.BytesIO()
+    societe = as_text(param.get("Nom Société")) or "PUBLIC WORK CONTRACTOR (PWC)"
+    titre = "ÉTAT DES PIÈCES ADMINISTRATIVES"
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=10 * mm, rightMargin=10 * mm, topMargin=11 * mm,
+                            bottomMargin=12 * mm, title=titre, author=societe)
+    W = 190 * mm
+    els = [_entete_log(param, titre + " DE LA FLOTTE", f"Édité le<br/>{_esc(edite_le)}", W), Spacer(1, 4 * mm)]
+    k = Table([[_p(a, "th") for a, _ in kpi], [_p(b, "bc_cb") for _, b in kpi]], colWidths=[W / len(kpi)] * len(kpi))
+    k.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    els += [k, Spacer(1, 4 * mm),
+            _p(f"PIÈCES EXPIRÉES OU À RENOUVELER SOUS {horizon} JOURS ({len(lignes)})", "sec"), Spacer(1, 1.5 * mm)]
+    if lignes:
+        els.append(_tableau_log(["Véhicule", "Immat.", "Chantier", "Pièce", "Échéance", "Jours", "État"], lignes,
+                                [c * mm for c in (30, 22, 34, 42, 20, 12, 30)], aligne_droite={5}))
+    else:
+        els.append(_p("Aucune pièce expirée ni à renouveler sur la période.", "bc_l"))
+    doc.build(els, onFirstPage=_pied_pwc(societe, titre), onLaterPages=_pied_pwc(societe, titre))
     return buf.getvalue()

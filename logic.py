@@ -56,6 +56,18 @@ def fmt_date(v) -> str:
     return d.strftime("%d/%m/%Y") if d else ""
 
 
+def fmt_dh(v, sep: str = " à ") -> str:
+    """Date et heure : « 07/12/2026 à 09h51 » si l'heure est connue, sinon la date seule."""
+    if isinstance(v, (datetime, pd.Timestamp)):
+        if pd.isna(v):
+            return ""
+        return f"{v:%d/%m/%Y}" + (f"{sep}{v:%Hh%M}" if (v.hour, v.minute, v.second) != (0, 0, 0) else "")
+    s = as_text(v).strip()
+    if len(s) >= 16 and s[10] in " T" and s[13] == ":":
+        return f"{fmt_date(s[:10])}{sep}{s[11:13]}h{s[14:16]}"
+    return fmt_date(s)
+
+
 def next_numero(da: pd.DataFrame, chantier: str, annee: int) -> str:
     """DA-<CHANTIER>-<AAAA>-<NNNN>, séquence par chantier et par année."""
     prefix = f"DA-{chantier}-{annee}-"

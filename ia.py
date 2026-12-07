@@ -777,6 +777,46 @@ def lire_fiche_stock(nom: str, contenu: bytes, magasin: str = "") -> dict:
                      _OUTIL_FICHE, max_tokens=8000)
 
 
+_OUTIL_TRANSFERT = {
+    "name": "lire_fiche_transfert",
+    "description": "Contenu d'une fiche / bon de transfert de matériel d'un magasin (chantier) à un autre.",
+    "input_schema": {"type": "object", "properties": {
+        "numero_fiche": {"type": "string", "description": "n° de la fiche / du bon de transfert"},
+        "date": {"type": "string", "description": "date d'envoi AAAA-MM-JJ (« 23/11/26 » = 2026-11-23)"},
+        "magasin_depart": {"type": "string", "description": "magasin / chantier qui envoie, tel qu'écrit"},
+        "magasin_arrivee": {"type": "string", "description": "magasin / chantier qui reçoit, tel qu'écrit"},
+        "vehicule": {"type": "string", "description": "véhicule / immatriculation du transport"},
+        "chauffeur": {"type": "string"},
+        "recu": {"type": "boolean", "description": "true si la fiche porte la réception par le magasin d'arrivée "
+                                                  "(signature, cachet, « reçu le », quantités reçues remplies)"},
+        "date_reception": {"type": "string", "description": "AAAA-MM-JJ si écrite"},
+        "lignes": {"type": "array", "items": {"type": "object", "properties": {
+            "designation": {"type": "string", "description": "NATURE de l'article, propre, en MAJUSCULES, au "
+                                                             "singulier : ex. FILTRE A HUILE, PNEU, CIMENT, GASOIL"},
+            "reference": {"type": "string", "description": "référence fabricant, dimension, calibre telle qu'écrite"},
+            "unite": {"type": "string"},
+            "quantite": {"type": "number", "description": "quantité envoyée, positive"},
+            "quantite_recue": {"type": ["number", "null"], "description": "quantité reçue si une colonne la donne"},
+            "observation": {"type": "string"},
+            "doute": {"type": "boolean", "description": "true si un chiffre ou un mot est difficile à lire"}},
+            "required": ["designation", "quantite"]}},
+        "remarques": {"type": "string", "description": "ce que tu n'as pas pu lire"}},
+        "required": ["lignes"]}}
+
+
+def lire_fiche_transfert(nom: str, contenu: bytes, magasins: list[str]) -> dict:
+    """Lit une fiche de transfert entre magasins (photo, PDF, Excel)."""
+    return structure(CONTEXTE_PWC + " Tu lis les fiches / bons de transfert de matériel entre deux magasins de "
+                     "chantier (souvent manuscrits, photographiés). Lis CHAQUE ligne d'article dans l'ordre, sans en "
+                     "sauter ni en inventer. Sépare la nature de l'article (designation) de sa référence / dimension "
+                     "(reference). " + EXEMPLES_DECOUPAGE + " Recopie les quantités exactement comme écrites. "
+                     "Dates au format AAAA-MM-JJ.",
+                     [bloc_fichier(nom, contenu, max_px=2200),
+                      {"type": "text", "text": "Magasins de l'entreprise (code : nom) : " + "; ".join(magasins)
+                       + ". Lis la fiche de transfert."}],
+                     _OUTIL_TRANSFERT, max_tokens=6000)
+
+
 # =========================================================================== 2 bis. logistique (pointage, compte rendu)
 _LIGNE_POINTAGE = {"type": "object", "properties": {
     "code_parc": {"type": "string", "description": "code parc de la liste fournie (ex. PELL01, BE1003) ; vide si "

@@ -216,7 +216,8 @@ def vue_import(ctx, mag: str):
     S = st.session_state.setdefault(cle, {"fiches": [], "lignes": [], "v": 0, "mode": "auto"})
     st.caption("Prenez en photo (ou importez en PDF / Excel) les **fiches de tenue de stock**, **fiches de flux / bons "
                "de sortie** et **fiches d'inventaire**. L'IA lit chaque ligne ; l'application recalcule les soldes, "
-               "repère les doublons et vous montre tout avant d'enregistrer.")
+               "repère les doublons et vous montre tout avant d'enregistrer. "
+               "Une **fiche de transfert** entre magasins s'importe dans 🔁 Transfert › 📄 Importer une fiche.")
     if not ia.disponible():
         st.info("Lecture automatique indisponible (assistant IA non configuré). Utilisez « Sortie » ou « Inventaire ».")
         return

@@ -16,7 +16,7 @@ import pandas as pd
 import streamlit as st
 
 from acces import POSTES, Garde, creer_jeton, ligne_txt, lire_jeton, normalise, nouveau_code, trouve_poste
-from logic import as_text, build_da, lignes_da, fmt_date, fmt_montant, is_true, maintenant, nouvel_id, send_email, to_date, to_num
+from logic import as_text, build_da, lignes_da, fmt_date, fmt_dh, fmt_montant, is_true, maintenant, nouvel_id, send_email, to_date, to_num
 from pdf import build_pdf, find_logo
 import achats
 import catalogage
@@ -38,7 +38,8 @@ from storage import ExcelStore, GoogleSheetStore
 APP_DIR = Path(__file__).resolve().parent
 LOGO = find_logo()
 _u = st.session_state.get("user") or {}
-LARGE = {"Admin", "Acheteur", "Direction", "Logistique", "Conducteur de travaux", "Directeur technique"}  # rôles qui travaillent sur des tableaux : page large
+LARGE = {"Admin", "Acheteur", "Direction", "Logistique", "Conducteur de travaux", "Directeur technique",
+         "Magasinier"}  # rôles qui travaillent sur des tableaux : page large
 st.set_page_config(page_title="DA Chantier PWC", page_icon=str(LOGO) if LOGO else "📋",
                    layout="wide" if _u.get("Rôle") in LARGE else "centered")
 ORANGE = "#F29200"
@@ -282,7 +283,7 @@ def _services_pwc() -> bool:
 
 # Onglets qui changent peu (gardés 15 min) et onglets de saisie (gardés 3 min). Les données restent en
 # mémoire du serveur sans copie (cache_resource) : chaque lecture est instantanée.
-STATIQUES = ["ARTICLES", "SEUILS_STOCK", "MARCHES", "DQE", "PARC", "CHANTIERS", "SERVICES", "UTILISATEURS", "PARAMETRES", "CONDITIONS_REGLEMENT",
+STATIQUES = ["ARTICLES", "SEUILS_STOCK", "MARCHES", "DQE", "PARC", "PIECES_PARC", "PORTE_CHARS", "CHANTIERS", "SERVICES", "UTILISATEURS", "PARAMETRES", "CONDITIONS_REGLEMENT",
              "FOURNISSEURS", "PRIX_HISTORIQUE"]
 # Onglets lus seulement quand un écran en a besoin (module Logistique : gros volumes), gardés 3 min
 A_LA_DEMANDE = set(getattr(__import__("schema"), "TABLES_A_LA_DEMANDE", ()))
@@ -602,7 +603,7 @@ def niveau_depart(user: dict, service: str) -> dict:
     ou de l'admin passe directement au niveau DG."""
     if user["Rôle"] in ROLES_DG or (user["Rôle"] == "Chef de service" and as_text(user.get("Service")) == service):
         return {"Statut": "Validée Resp. service", "Visa Resp. service": user["Nom"],
-                "Date visa Resp. service": date.today().isoformat()}
+                "Date visa Resp. service": maintenant()}  # date et heure exactes
     return {"Statut": "Émise", "Visa Resp. service": "", "Date visa Resp. service": ""}
 
 
@@ -620,9 +621,9 @@ def _entree(d: dict, niveau: str, decision: str, user: dict, commentaire: str = 
 def circuit(d: dict) -> str:
     """Étapes du circuit : demandeur → responsable du service → DG."""
     s, visa = as_text(d.get("Statut")), as_text(d.get("Visa Resp. service"))
-    e1 = f"✅ Émise le {fmt_date(d.get('Date DA'))}"
+    e1 = f"✅ Émise le {fmt_dh(as_text(d.get('Créé le')) or d.get('Date DA'))}"
     if visa:
-        e2 = f"✅ Resp. service : {visa} ({fmt_date(d.get('Date visa Resp. service'))})"
+        e2 = f"✅ Resp. service : {visa} ({fmt_dh(d.get('Date visa Resp. service'))})"
     elif s == "Rejetée":
         e2 = "❌ Rejetée par le responsable de service"
     elif s == "Émise":
@@ -631,7 +632,7 @@ def circuit(d: dict) -> str:
     else:
         e2 = "✅ Resp. service"
     if s == "Validée DG":
-        e3 = f"✅ DG : {as_text(d.get('Validé par'))} ({fmt_date(d.get('Date validation'))})"
+        e3 = f"✅ DG : {as_text(d.get('Validé par'))} ({fmt_dh(as_text(d.get('Validé le')) or d.get('Date validation'))})"
     elif s == "Rejetée" and visa:
         e3 = "❌ Rejetée par la DG"
     elif s == "Validée Resp. service":
@@ -676,10 +677,8 @@ def detail_da(da: dict, key: str):
         st.dataframe(lg, hide_index=True, width="stretch")
     if as_text(da.get("Motif rejet")) and as_text(da.get("Statut")) == "Rejetée":
         st.warning(f"Motif du rejet : {as_text(da['Motif rejet'])}")
-    j = journal_de(da["ID_DA"])
-    if len(j):
-        with st.expander(f"Historique des validations ({len(j)})"):
-            st.dataframe(j.assign(Date=j["Date"].map(lambda v: as_text(v)[:16])), hide_index=True, width="stretch")
+    import dossier
+    dossier.vue_chronologie(contexte(st.session_state.user), as_text(da["ID_DA"]), f"chr-{key}")
     st.download_button("Télécharger / imprimer la fiche PDF", pdf_de(da), file_name=pdf_name(da),
                        mime="application/pdf", key=f"pdf-{key}", type="primary")
     import dossier
@@ -704,9 +703,20 @@ def tableau_da(df: pd.DataFrame):
     nb = lg.groupby(lg["ID_DA"].map(as_text)).size()
     v = df.sort_values("Créé le", ascending=False).copy()
     v["Date"] = v["Date DA"].map(fmt_date)
+    v["Émise le"] = [fmt_dh(c) if as_text(c) else fmt_date(d) for c, d in zip(v["Créé le"], v["Date DA"])]
+    v["Dernière étape"] = [_derniere_etape(r) for r in v.to_dict("records")]
     v["Articles"] = v["ID_DA"].map(lambda i: int(nb.get(as_text(i), 0)))
-    st.dataframe(v[["N° DA", "Date", "Chantier", "Demandeur", "Priorité", "Statut", "Articles"]],
+    st.dataframe(v[["N° DA", "Émise le", "Chantier", "Demandeur", "Priorité", "Statut", "Dernière étape", "Articles"]],
                  hide_index=True, width="stretch")
+
+
+def _derniere_etape(d: dict) -> str:
+    """Dernier visa horodaté d'une DA (pour les listes)."""
+    if as_text(d.get("Validé par")):
+        return f"DG {as_text(d.get('Validé par'))} · {fmt_dh(as_text(d.get('Validé le')) or d.get('Date validation'))}"
+    if as_text(d.get("Visa Resp. service")):
+        return f"Service {as_text(d.get('Visa Resp. service'))} · {fmt_dh(d.get('Date visa Resp. service'))}"
+    return ""
 
 
 # --------------------------------------------------------------------------- onglets
@@ -1367,7 +1377,7 @@ def decider_da(user: dict, ids: list[str], valider: bool, motif: str = "") -> tu
     """Valide (niveau suivant) ou rejette des DA. Retourne (N° traités, N° ignorés)."""
     da = load("DA")
     da = da.set_index(da["ID_DA"].map(as_text))
-    dg, auj = user["Rôle"] in ROLES_DG, date.today().isoformat()
+    dg, auj = user["Rôle"] in ROLES_DG, maintenant()  # horodatage exact du visa / de la validation
     changes, entrees, faits, ignores, vers_dg, finales = {}, [], [], [], [], []
     for i in ids:
         if i not in da.index:
@@ -1462,7 +1472,10 @@ def onglet_validation_da(user: dict):
     lg = load("HISTORIQUE_ARTICLES")
     nb = lg.loc[lg["Statut ligne"].map(as_text) != "Annulée"].groupby(lg["ID_DA"].map(as_text)).size()
     v = pd.DataFrame({
-        "ID_DA": f["ID_DA"].map(as_text), "N° DA": f["N° DA"].map(as_text), "Date": f["Date DA"].map(fmt_date),
+        "ID_DA": f["ID_DA"].map(as_text), "N° DA": f["N° DA"].map(as_text),
+        "Émise le": [fmt_dh(c) if as_text(c) else fmt_date(d) for c, d in zip(f["Créé le"], f["Date DA"])],
+        "Visa service": [f"{as_text(v)} · {fmt_dh(dv)}" if as_text(v) else "" for v, dv in
+                         zip(f["Visa Resp. service"], f["Date visa Resp. service"])],
         "Chantier": f["Chantier"].map(lambda c: r["chantiers"].get(as_text(c), as_text(c))),
         "Service": f["Service Demandeur"].map(lambda c: r["services"].get(as_text(c), as_text(c))),
         "Demandeur": f["Demandeur"].map(as_text), "Priorité": f["Priorité"].map(as_text),
@@ -1548,7 +1561,7 @@ def _trace_validation(user: dict) -> dict:
 def _champs_statut(da: pd.DataFrame, id_da: str, statut: str, user: dict, motif: str = "") -> dict:
     """Champs à écrire quand l'admin force un statut (tableau de l'Administration)."""
     d = da.loc[da["ID_DA"] == id_da].iloc[0]
-    auj = date.today().isoformat()
+    auj = maintenant()
     visa = as_text(d.get("Visa Resp. service"))
     if statut == "Émise":
         return {"Statut": "Émise", "Visa Resp. service": "", "Date visa Resp. service": "", "Validé par": "",
@@ -1597,8 +1610,8 @@ def onglet_admin_da(user: dict):
     cols = ["ID_DA", "N° DA", "Date DA", "Chantier", "Demandeur", "Statut", "Priorité",
             "Responsable", "Code DA", "Motif rejet", "Visa Resp. service", "Validé par", "Date validation"]
     vue = f[cols].copy()
-    vue["Date DA"] = vue["Date DA"].map(fmt_date)
-    vue["Date validation"] = vue["Date validation"].map(fmt_date)
+    vue["Date DA"] = [fmt_dh(c) if as_text(c) else fmt_date(d) for c, d in zip(f["Créé le"], f["Date DA"])]
+    vue["Date validation"] = [fmt_dh(as_text(a) or b) for a, b in zip(f["Validé le"], f["Date validation"])]
     for c in cols:
         if c not in ("Date DA", "Date validation"):
             vue[c] = vue[c].map(as_text)
@@ -2255,6 +2268,17 @@ def _a_faire(user: dict, ctx, onglets: dict) -> list[tuple]:
             if n:
                 items.append((f"🚚 {n} bon(s) à enlever" + (f" · {r} en retard" if r else ""), "Logistique",
                               {"log-vue": "🚚 Bons à enlever"}))
+            try:  # pièces administratives de la flotte (Logistique, Direction, Admin)
+                import pieces
+                rp = pieces.resume(ctx, 30)
+                if rp["expirees"] or rp["bientot"] or rp["porte_chars"]:
+                    items.append(("🛡️ " + " · ".join(x for x in (
+                        f"{rp['expirees']} pièce(s) expirée(s)" if rp["expirees"] else "",
+                        f"{rp['bientot']} à renouveler sous 30 j" if rp["bientot"] else "",
+                        f"{rp['porte_chars']} porte-chars" if rp["porte_chars"] else "") if x),
+                        "Logistique", {"log-vue": "🛡️ Pièces administratives", "pc-vue": "alertes"}))
+            except Exception:  # noqa: BLE001
+                pass
         if "Stocks" in onglets or "Magasin" in onglets:
             import stock_pilotage as SP
             mag = as_text(user.get("Chantier")) if "Magasin" in onglets else None
@@ -2422,11 +2446,18 @@ def _recherche(user: dict, onglets: dict):
             trouve = True
             st.markdown("**🚜 Engins et véhicules**")
             ch = refs()["chantiers"]
+            try:
+                import pieces
+                pe = pieces.par_engin(contexte(user))
+            except Exception:  # noqa: BLE001
+                pe = {}
             st.markdown("\n".join(
                 f"- **{as_text(e['Code_Parc'])}** · {as_text(e['Désignation engin']) or as_text(e['Catégorie'])}"
                 + (f" · {as_text(e['Immatriculation'])}" if as_text(e.get("Immatriculation")) else "")
                 + f" · {ch.get(as_text(e['Chantier']), as_text(e['Chantier'])) or 'sans chantier'}"
                 + (f" · conducteur {as_text(e['Conducteur habituel'])}" if as_text(e.get("Conducteur habituel")) else "")
+                + (f" · {pe[as_text(e['Code_Parc']).upper()]['voyant']} {pe[as_text(e['Code_Parc']).upper()]['resume']}"
+                   if as_text(e["Code_Parc"]).upper() in pe else "")
                 for e in r.to_dict("records")))
     if not trouve:
         st.caption(f"Aucun résultat pour « {q} ».")
@@ -2474,7 +2505,8 @@ def _accueil(user: dict, onglets: dict, items: list[tuple]):
 
 def _navigation(onglets: dict, module: str):
     """Barre de menu d'un module : retour à l'accueil + accès direct aux autres modules."""
-    c0, c1 = st.columns([1, 9], vertical_alignment="center")
+    large = (st.session_state.get("user") or {}).get("Rôle") in LARGE
+    c0, c1 = st.columns([1, 9] if large else [1.6, 8.4], vertical_alignment="center")  # page étroite : bouton lisible
     c0.button("🏠 Accueil", key="nav-accueil", on_click=_ouvrir, args=(None,), width="stretch")
     noms = list(onglets)
     if len(noms) > 1:
@@ -2543,6 +2575,9 @@ def main():
     if role in ROLES_ADMIN | ROLES_VALID_BC:
         onglets["Analyses"] = lambda: onglet_analyses(ctx)
     items = _a_faire(user, ctx, onglets)
+    if user.get("Rôle") in ROLES_LOG_VUE and not os.environ.get("DA_SANS_FRAGMENT"):
+        import pieces
+        pieces.alerte_hebdo(ctx)  # une fois par semaine : e-mail des pièces expirées / à renouveler
     anim = motion.actives(achats.params(ctx))
     motion.socle(anim)
     if os.environ.get("DA_SANS_FRAGMENT"):  # tests automatiques : tous les modules dans des onglets

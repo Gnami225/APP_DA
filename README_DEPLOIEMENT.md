@@ -428,3 +428,38 @@ Nouveaux onglets de base (créés automatiquement) : MARCHES, DQE, ATTACHEMENTS,
   chargement scintillant, chiffres des indicateurs qui défilent jusqu'à leur valeur à leur apparition.
 - Pour tout couper (poste ou téléphone trop lent) : Administration › Paramètres, `Interface : animations` = `Non`.
   Un téléphone réglé pour « réduire les animations » les coupe aussi automatiquement.
+
+## Horodatage, transferts, derniers imports (07/12/2026)
+- DA : l'expression, le visa du responsable de service et la validation DG sont enregistrés à la seconde (avant :
+  date seule). Le détail d'une DA affiche une « 🕒 Chronologie horodatée » : expression, visas, TCP, BC, validation
+  BC, enlèvement fournisseur, livraison / entrée en stock, avec l'auteur de chaque étape. Le PDF de la DA porte
+  l'heure des visas. Les DA validées avant cette version gardent leur date sans heure.
+- Mouvements de stock : « Enregistré le » (date et heure) dans l'historique ; chaque article porte « Mis à jour le »,
+  « Mis à jour par » et « Dernière opération » (Mon stock, Stocks › Stock détaillé).
+- Transferts (`transferts.py`) : fiche de transfert PDF (N° TR-<magasin>-<année>-<code>, départ, arrivée,
+  quantités envoyées / reçues, véhicule, chauffeur, signatures) ; import d'une fiche papier lue par l'IA, avec
+  réception immédiate si la fiche est déjà signée à l'arrivée ; historique horodaté ; vue Stocks › 🔁 Transferts.
+- Derniers imports : bandeau en haut de chaque magasin (dernier BL, fiche de tenue de stock, fiche de transfert,
+  inventaire) ; Stocks › 🕒 Imports et mises à jour pour tous les magasins (🟠 plus de 7 jours sans mise à jour,
+  🔴 plus de 30) ; dernier BL enregistré en tête de la Réception BL.
+
+## Pièces administratives de la flotte (ex-VigieFlotte, 07/12/2026)
+- Logistique › 🛡️ Pièces administratives (`pieces.py`, règles dans `pieces_regles.py`) : carte grise, carte de
+  transport (2 ans), stationnement et patente (31 janvier), visite technique et assurance (1 an), papiers de
+  douane, autorisations porte-chars (6 mois, alerte 1 mois avant). Alerte 2 mois avant pour les autres.
+- Un véhicule immatriculé du parc est un « camion » (pièces de route) ; sans immatriculation, c'est un « engin »
+  (assurance et douane en Oui / Non).
+- Tables : PIECES_PARC (état courant), PIECES_HISTO (chaque modification / renouvellement : ancienne et nouvelle
+  échéance, montant, justificatif, auteur — sert aussi au budget), PORTE_CHARS (couples ; retirés, jamais effacés).
+- Reprise : Pièces administratives › 📥 Reprise & exports › « Charger » (fichiers du dossier `vigieflotte/`,
+  ou version plus récente déposée). Rattachement au parc par immatriculation, puis n° de châssis, puis code.
+- Modifient : Logistique et Admin. Consultent : Direction.
+- Alerte e-mail automatique : une fois par semaine, à la première ouverture de l'app par la Logistique, la
+  Direction ou un admin à partir du lundi (section [smtp] des secrets ; destinataires : e-mails des utilisateurs
+  Logistique et Admin, plus « Pièces : destinataires supplémentaires » dans les paramètres). Paramètres
+  « Pièces : horizon d'alerte (jours) » et « Pièces : alerte e-mail du lundi » (Oui / Non).
+- Ailleurs dans l'app : colonne « Pièces admin. » dans Parc & tarifs, avertissement dans la saisie du soir pour un
+  véhicule en activité dont l'assurance ou la visite technique est expirée, ligne 🛡️ dans « Ce qui vous attend »,
+  état des pièces dans la recherche rapide.
+- Abandonné de VigieFlotte : connexion et rôles propres, base Neon / SQLAlchemy, Plotly / AgGrid, thème olive,
+  GitHub Actions, page d'audit séparée, carte de chaleur.
