@@ -7,7 +7,7 @@ from pathlib import Path
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
-from reportlab.lib.pagesizes import A4
+from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import (KeepTogether, Image, Paragraph, SimpleDocTemplate, Spacer, Table,
@@ -915,5 +915,42 @@ def build_pieces_pdf(param: dict, kpi: list[tuple[str, str]], lignes: list[list]
                                 [c * mm for c in (30, 22, 34, 42, 20, 12, 30)], aligne_droite={5}))
     else:
         els.append(_p("Aucune pièce expirée ni à renouveler sur la période.", "bc_l"))
+    doc.build(els, onFirstPage=_pied_pwc(societe, titre), onLaterPages=_pied_pwc(societe, titre))
+    return buf.getvalue()
+
+
+# =========================================================================== flotte
+def build_flotte_pdf(param: dict, kpi: list[tuple[str, str]], recap: list[list], graphes: list[bytes],
+                     lignes: list[list], filtres: str, edite_le: str) -> bytes:
+    """Fiche flotte (A4 paysage) : chiffres clés, graphiques, effectifs par catégorie, puis la liste complète des
+    équipements avec leurs caractéristiques."""
+    from reportlab.platypus import PageBreak
+    import graphes_export as GX
+    buf = io.BytesIO()
+    societe = as_text(param.get("Nom Société")) or "PUBLIC WORK CONTRACTOR (PWC)"
+    titre = "FLOTTE — ENGINS ET VÉHICULES"
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=10 * mm, rightMargin=10 * mm,
+                            topMargin=10 * mm, bottomMargin=12 * mm, title=titre, author=societe)
+    W = 277 * mm
+    els = [_entete_log(param, titre, f"Édité le<br/>{_esc(edite_le)}", W), Spacer(1, 3 * mm)]
+    if filtres:
+        els += [_p(f"Sélection : {filtres}", "bc_l"), Spacer(1, 2 * mm)]
+    k = Table([[_p(a, "th") for a, _ in kpi], [_p(b, "bc_cb") for _, b in kpi]], colWidths=[W / len(kpi)] * len(kpi))
+    k.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    els += [k, Spacer(1, 3 * mm)]
+    if graphes:
+        g = Table([[GX.image(x, 128) for x in graphes[:2]]], colWidths=[W / 2] * 2)
+        g.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        els += [g, Spacer(1, 3 * mm)]
+    els += [_p("EFFECTIFS PAR CATÉGORIE", "sec"), Spacer(1, 1.5 * mm),
+            _tableau_log(["Catégorie", "Famille", "Nombre", "Affectés à un chantier", "Principales marques"],
+                         recap + [["TOTAL", "", str(sum(int(r[2]) for r in recap)),
+                                   str(sum(int(r[3]) for r in recap)), ""]],
+                         [c * mm for c in (62, 40, 22, 38, 115)], aligne_droite={2, 3}, gras_derniere=True),
+            PageBreak(),
+            _p(f"LISTE DES ÉQUIPEMENTS ({len(lignes)})", "sec"), Spacer(1, 1.5 * mm),
+            _tableau_log(["Code", "Catégorie", "Marque", "Modèle / désignation", "Immat.", "N° série / châssis",
+                          "Chantier", "kW", "Dernier compteur", "État"], lignes,
+                         [c * mm for c in (20, 34, 27, 46, 27, 38, 30, 10, 24, 21)], aligne_droite={7, 8})]
     doc.build(els, onFirstPage=_pied_pwc(societe, titre), onLaterPages=_pied_pwc(societe, titre))
     return buf.getvalue()

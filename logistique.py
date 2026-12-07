@@ -269,7 +269,7 @@ def onglet_logistique(ctx):
     if role in ROLES_LOG_SAISIE:
         vues.append("📝 Saisie du jour")
     if role != "Pointeur":
-        vues += ["🚚 Bons à enlever", "🛡️ Pièces administratives", "🧾 Compte rendu", "⛽ Carburant",
+        vues += ["🚜 Flotte", "🚚 Bons à enlever", "🛡️ Pièces administratives", "🧾 Compte rendu", "⛽ Carburant",
                  "💰 Facturation interne", "📊 Tableau de bord"]
     if role in ROLES_LOG:
         vues.append("⚙️ Parc & tarifs")
@@ -285,7 +285,8 @@ def onglet_logistique(ctx):
         return
     import enlevements
     import pieces
-    {"📝 Saisie du jour": _vue_saisie, "🚚 Bons à enlever": enlevements.vue_bons, "🛡️ Pièces administratives": pieces.vue, "🧾 Compte rendu": _vue_rapport, "⛽ Carburant": _vue_carburant,
+    import flotte
+    {"📝 Saisie du jour": _vue_saisie, "🚜 Flotte": flotte.vue, "🚚 Bons à enlever": enlevements.vue_bons, "🛡️ Pièces administratives": pieces.vue, "🧾 Compte rendu": _vue_rapport, "⛽ Carburant": _vue_carburant,
      "💰 Facturation interne": _vue_facturation, "📊 Tableau de bord": _vue_tableau,
      "⚙️ Parc & tarifs": _vue_parc}[vue](ctx)
 

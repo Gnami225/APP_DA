@@ -113,7 +113,10 @@ def par_engin(ctx) -> dict[str, dict]:
         voy = "🔴" if exp else "🟠" if ren else "⚫" if nd else "⚪" if ar else "🟢"
         parts = [f"expirée : {', '.join(exp)}"] * bool(exp) + [f"à renouveler : {', '.join(ren)}"] * bool(ren) \
             + [f"non détenue : {', '.join(nd)}"] * bool(nd) + [f"à renseigner : {', '.join(ar)}"] * bool(ar)
-        out[code] = {"voyant": voy, "expirees": exp, "a_renouveler": ren, "bloquantes": bloq,
+        court = ", ".join(x for x in (f"{len(exp)} expirée(s)" * bool(exp), f"{len(ren)} à renouv." * bool(ren),
+                                      f"{len(nd)} non détenue(s)" * bool(nd), f"{len(ar)} à renseigner" * bool(ar))
+                          if x) or "à jour"
+        out[code] = {"voyant": voy, "expirees": exp, "a_renouveler": ren, "bloquantes": bloq, "court": court,
                      "resume": " · ".join(parts) or "pièces à jour"}
     return out
 
@@ -137,8 +140,8 @@ def ecrire(ctx, maj: list[dict], action: str = "Modification", montant: float = 
             d = to_date(champs["Échéance"])
             champs["Échéance"] = d.isoformat() if d else ""
         avant = {c: as_text((r or {}).get(c)) for c in champs}
-        if r is not None and all(as_text(champs[c]) == avant[c] for c in champs) and action == "Modification":
-            continue
+        if r is not None and all(as_text(champs[c]) == avant[c] for c in champs) and action != "Renouvellement":
+            continue  # rien ne change : ni écriture ni ligne d'historique
         champs.update({"Mis à jour le": quand, "Mis à jour par": qui})
         if r is None:
             nouveaux.append({"ID_Piece": nouvel_id(10), "Code_Parc": k[0], "Type pièce": k[1], **champs})
@@ -264,7 +267,7 @@ def _vue_genre(ctx, d: pd.DataFrame, g: str, edit: bool):
                 cfg[lab] = st.column_config.SelectboxColumn(lab, options=["Oui", "Non", "—"])
             else:
                 cfg[lab] = st.column_config.DateColumn(f"{lab} — échéance", format="DD/MM/YYYY")
-                base[lab] = pd.to_datetime(base[lab], errors="coerce").dt.date
+                base[lab] = pd.to_datetime(base[lab], errors="coerce")  # type date même si la colonne est vide
         st.caption("Modifiez les cases puis enregistrez. Une échéance saisie vaut pièce détenue. Carte de "
                    "stationnement et patente : Oui / Non, l'échéance est le 31 janvier.")
         ed = st.data_editor(base, hide_index=True, width="stretch", key=f"pc-ed-{g}-{len(base)}",
@@ -365,6 +368,10 @@ def _vue_porte_chars(ctx, c: pd.DataFrame, edit: bool):
                          "Véhicule B": c["Véhicule B"].map(as_text) if len(c) else [],
                          "Échéance": [to_date(x) for x in c["Échéance"]] if len(c) else [],
                          "État": c["État"] if len(c) else [], "Notes": c["Notes"].map(as_text) if len(c) else []})
+    # type date garanti, même sans aucun couple ou sans échéance (sinon la colonne est vue comme nombre)
+    base["Échéance"] = pd.to_datetime(base["Échéance"], errors="coerce")
+    for col in ("ID_Couple", "Véhicule A", "Véhicule B", "État", "Notes"):
+        base[col] = base[col].astype("object")
     ed = st.data_editor(base, hide_index=True, width="stretch", key=f"pc-couples-{len(base)}",
                         num_rows="dynamic" if edit else "fixed", disabled=not edit,
                         column_config={"ID_Couple": None, "État": st.column_config.TextColumn(disabled=True),
@@ -442,17 +449,28 @@ def alertes(ctx, horizon: int) -> pd.DataFrame:
     return t.sort_values("Jours", na_position="last").reset_index(drop=True)
 
 
+def _xls_simple(df: pd.DataFrame, feuille: str) -> bytes:
+    buf = io.BytesIO()
+    df.to_excel(buf, index=False, sheet_name=feuille)
+    return buf.getvalue()
+
+
 def _vue_alertes(ctx, d: pd.DataFrame, c: pd.DataFrame, hz: int, edit: bool):
     h = st.slider("Horizon d'alerte (jours)", 7, 180, hz, step=7, key="pc-hz")
     a = alertes(ctx, h)
     if not len(a):
         st.success(f"Aucune pièce expirée ni à renouveler dans les {h} prochains jours.")
     else:
-        st.caption(f"{len(a)} pièce(s) à traiter, la plus urgente en premier. Pour renouveler : onglet 🚚 Camions ou "
-                   "🚜 Engins › 🔄 Renouveler une pièce.")
-        st.dataframe(a.assign(Échéance=a["Échéance"].map(fmt_date)), hide_index=True, width="stretch",
-                     height=min(36 * len(a) + 40, 560),
+        import graphs as G
+        f = G.filtres(a, "pc-alertes")
+        st.caption(f"{len(f)} pièce(s) affichée(s) sur {len(a)} à traiter, la plus urgente en premier. Pour "
+                   "renouveler : onglet 🚚 Camions ou 🚜 Engins › 🔄 Renouveler une pièce.")
+        st.dataframe(f.assign(Échéance=f["Échéance"].map(fmt_date)), hide_index=True, width="stretch",
+                     height=min(36 * len(f) + 40, 560),
                      column_config={"Jours": st.column_config.NumberColumn("Jours restants", format="%d j")})
+        if len(f) < len(a):
+            st.download_button("📊 Exporter la sélection (Excel)", data=lambda f=f: _xls_simple(f, "Alertes"),
+                               file_name=f"alertes_selection_{date.today()}.xlsx", key="pc-xls-sel")
     c1, c2, c3 = st.columns(3)
     c1.download_button("📄 État des pièces (PDF)", data=lambda: pdf(ctx, h), file_name=f"pieces_flotte_{date.today()}.pdf",
                        mime="application/pdf", key="pc-pdf", width="stretch")
@@ -502,15 +520,43 @@ def _vue_couts(ctx):
 
 
 # ---------------------------------------------------------------- reprise & exports
+def _sniff(nom: str, txt: str) -> str | None:
+    """Reconnaît un fichier VigieFlotte : ancien format « | » (par son nom) ou export CSV (par ses colonnes)."""
+    tete = txt.lstrip("\ufeff").split("\n", 1)[0]
+    if "Matricule" in tete and "Douanes" in tete:
+        return "engins_csv"
+    if "Immat." in tete and "Carte grise" in tete:
+        return "camions_csv"
+    if "Véhicule A" in tete and "Véhicule B" in tete:
+        return "couples_csv"
+    n = nom.lower()
+    for cle in ("engins", "camions", "couples"):
+        if cle in n and "|" in tete:
+            return f"{cle}_psv"
+    return None
+
+
 def lire_reprise(dossier: Path = DOSSIER_REPRISE, fichiers: dict | None = None) -> dict:
-    """Fichiers VigieFlotte (engins.psv, camions.psv, couples.psv, séparateur « | ») → lignes à écrire."""
-    def lignes(nom):
-        if fichiers and nom in fichiers:
-            txt = fichiers[nom]
-        else:
-            f = dossier / nom
-            txt = f.read_text(encoding="utf-8") if f.exists() else ""
+    """Fichiers VigieFlotte → lignes à écrire. Accepte les exports CSV de VigieFlotte (engins, camions, couples
+    porte-chars) et l'ancien format « | » (engins.psv, camions.psv, couples.psv). Sans fichier déposé : ceux du
+    dossier vigieflotte/ fournis avec l'app (le CSV, plus récent, prime sur le « | »)."""
+    if not fichiers:
+        fichiers = {f.name: f.read_text(encoding="utf-8-sig") for f in sorted(dossier.glob("*"))
+                    if f.suffix.lower() in (".csv", ".psv", ".txt")} if dossier.exists() else {}
+    sources = {}
+    for nom, txt in fichiers.items():
+        k = _sniff(nom, txt)
+        if k:
+            sources[k] = txt
+    for cle in ("engins", "camions", "couples"):  # un CSV remplace l'ancien format pour le même contenu
+        if f"{cle}_csv" in sources:
+            sources.pop(f"{cle}_psv", None)
+
+    def psv(txt):
         return [[c.strip() for c in l.split("|")] for l in txt.splitlines() if l.strip()]
+
+    def csv(txt):
+        return pd.read_csv(io.StringIO(txt.lstrip("\ufeff")), dtype=str).fillna("").to_dict("records")
 
     def poss(v):
         s = as_text(v).strip().upper()
@@ -520,38 +566,69 @@ def lire_reprise(dossier: Path = DOSSIER_REPRISE, fichiers: dict | None = None) 
         s = as_text(v).strip()
         for f in ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y"):
             try:
-                return datetime.strptime(s, f).date()
+                return datetime.strptime(s[:10], f).date()
             except ValueError:
                 pass
         return None
-    pieces, vehicules = [], []
-    for r in lignes("engins.psv"):
-        r = (r + [""] * 7)[:7]
-        serie = _norm_id(r[1]) if _norm_id(r[1]) not in ("NA", "EFFACE", "EFFACÉ") else ""
-        vehicules.append({"code": r[0].upper(), "immat": "", "serie": serie, "genre": "engin", "fichier": "engins"})
-        pieces += [{"code": r[0].upper(), "immat": "", "serie": serie, "Type pièce": "douanes", "Détenue": poss(r[5])},
-                   {"code": r[0].upper(), "immat": "", "serie": serie, "Type pièce": "assurance",
-                    "Détenue": poss(r[6])}]
-    for r in lignes("camions.psv"):
-        r = (r + [""] * 22)[:22]
-        code, immat = r[0].upper(), _norm_id(r[1])
-        vehicules.append({"code": code, "immat": immat, "serie": _norm_id(r[18]), "genre": "camion",
-                          "fichier": "camions"})
-        for t, pv, ech in (("carte_grise", r[11], None), ("carte_transport", r[12], dt(r[20])),
-                           ("carte_stationnement", r[13], None), ("visite_technique", r[14], dt(r[21])),
-                           ("patente", r[15], None), ("assurance", r[16], dt(r[19]))):
-            pieces.append({"code": code, "immat": immat, "serie": _norm_id(r[18]), "Type pièce": t,
-                           "Détenue": poss(pv),
-                           "Échéance": ech.isoformat() if ech else ""})
-    cps = []
-    for r in lignes("couples.psv"):
-        r = (r + [""] * 2)[:2]
-        sep = "&" if "&" in r[0] else ("/" if "/" in r[0] else None)
-        a, b = (r[0].split(sep, 1) if sep else (r[0], ""))
-        e = dt(r[1])
-        cps.append({"Véhicule A": a.strip().upper(), "Véhicule B": b.strip().upper(),
-                    "Échéance": e.isoformat() if e else ""})
-    return {"pieces": pieces, "vehicules": vehicules, "couples": cps}
+
+    def iso(v):
+        d = dt(v)
+        return d.isoformat() if d else ""
+    pieces, vehicules, cps = [], [], []
+
+    def engin(code, chassis, douane, assur, fichier):
+        serie = _norm_id(chassis) if _norm_id(chassis) not in ("NA", "EFFACE", "EFFACÉ") else ""
+        vehicules.append({"code": code.upper(), "immat": "", "serie": serie, "genre": "engin", "fichier": fichier})
+        pieces.extend([{"code": code.upper(), "immat": "", "serie": serie, "Type pièce": "douanes",
+                        "Détenue": poss(douane)},
+                       {"code": code.upper(), "immat": "", "serie": serie, "Type pièce": "assurance",
+                        "Détenue": poss(assur)}])
+
+    def camion(code, immat, chassis, valeurs, fichier):
+        code, immat = code.upper(), _norm_id(immat)
+        vehicules.append({"code": code, "immat": immat, "serie": _norm_id(chassis), "genre": "camion",
+                          "fichier": fichier})
+        for t, pv, ech in valeurs:
+            d = {"code": code, "immat": immat, "serie": _norm_id(chassis), "Type pièce": t}
+            if R.TYPES[t]["kind"] == R.DATE:
+                d.update({"Échéance": iso(ech), "Détenue": "Oui" if iso(ech) else poss(pv)})
+            else:
+                d["Détenue"] = poss(pv)
+            pieces.append(d)
+
+    if "engins_csv" in sources:
+        for r in csv(sources["engins_csv"]):
+            engin(r.get("Matricule", ""), r.get("N° châssis", ""), r.get("Douanes"), r.get("Assurance"), "engins")
+    elif "engins_psv" in sources:
+        for r in psv(sources["engins_psv"]):
+            r = (r + [""] * 7)[:7]
+            engin(r[0], r[1], r[5], r[6], "engins")
+    if "camions_csv" in sources:
+        for r in csv(sources["camions_csv"]):
+            camion(r.get("Code", ""), r.get("Immat.", ""), r.get("N° châssis", ""), [
+                ("carte_grise", r.get("Carte grise"), None),
+                ("carte_transport", "", r.get("Transport — échéance")),
+                ("carte_stationnement", r.get("Stationnement"), None),
+                ("visite_technique", "", r.get("Visite tech. — échéance")),
+                ("patente", r.get("Patente"), None),
+                ("assurance", "", r.get("Assurance — échéance"))], "camions")
+    elif "camions_psv" in sources:
+        for r in psv(sources["camions_psv"]):
+            r = (r + [""] * 22)[:22]
+            camion(r[0], r[1], r[18], [("carte_grise", r[11], None), ("carte_transport", r[12], r[20]),
+                                       ("carte_stationnement", r[13], None), ("visite_technique", r[14], r[21]),
+                                       ("patente", r[15], None), ("assurance", r[16], r[19])], "camions")
+    if "couples_csv" in sources:
+        for r in csv(sources["couples_csv"]):
+            cps.append({"Véhicule A": as_text(r.get("Véhicule A")).strip().upper(),
+                        "Véhicule B": as_text(r.get("Véhicule B")).strip().upper(), "Échéance": iso(r.get("Échéance"))})
+    elif "couples_psv" in sources:
+        for r in psv(sources["couples_psv"]):
+            r = (r + [""] * 2)[:2]
+            sep = "&" if "&" in r[0] else ("/" if "/" in r[0] else None)
+            a, b = (r[0].split(sep, 1) if sep else (r[0], ""))
+            cps.append({"Véhicule A": a.strip().upper(), "Véhicule B": b.strip().upper(), "Échéance": iso(r[1])})
+    return {"pieces": pieces, "vehicules": vehicules, "couples": cps, "sources": sorted(sources)}
 
 
 def _norm_id(v) -> str:
@@ -597,6 +674,26 @@ def rapprocher(ctx, rep: dict) -> tuple[list[dict], list[str]]:
     return out, list(dict.fromkeys(anomalies))
 
 
+def apercu(ctx, pcs: list[dict]) -> dict:
+    """Ce que la reprise changerait dans l'app (avant de cliquer)."""
+    pp = ctx.load("PIECES_PARC")
+    cour = {(as_text(c).upper(), as_text(t)): r for c, t, r in
+            zip(pp["Code_Parc"], pp["Type pièce"], pp.to_dict("records"))} if len(pp) else {}
+    n = {"nouvelles": 0, "modifiees": 0, "identiques": 0, "dates_effacees": 0}
+    for x in pcs:
+        r = cour.get((x["Code_Parc"], x["Type pièce"]))
+        if r is None:
+            n["nouvelles"] += 1
+            continue
+        diff = [c for c in ("Détenue", "Échéance") if c in x and as_text(x[c]) != as_text(r.get(c))]
+        if diff:
+            n["modifiees"] += 1
+            n["dates_effacees"] += int("Échéance" in diff and not x["Échéance"])
+        else:
+            n["identiques"] += 1
+    return n
+
+
 def _vue_reprise(ctx, d: pd.DataFrame, c: pd.DataFrame, edit: bool):
     h = 60
     st.markdown("##### 📤 Exports")
@@ -608,35 +705,50 @@ def _vue_reprise(ctx, d: pd.DataFrame, c: pd.DataFrame, edit: bool):
     if not edit:
         return
     st.markdown("##### 📥 Reprise des données VigieFlotte")
-    st.caption("Charge les fichiers engins.psv, camions.psv et couples.psv de VigieFlotte (ceux fournis avec l'app, "
-               "ou une version plus récente déposée ci-dessous). Chaque pièce est rattachée à l'engin du parc par son "
-               "code, ou par son immatriculation. Les pièces déjà présentes sont mises à jour, rien n'est effacé.")
-    up = st.file_uploader("Fichiers VigieFlotte plus récents (facultatif)", type=["psv", "txt", "csv"],
+    st.caption("Met à jour les pièces à partir des exports de VigieFlotte (CSV engins, camions et porte-chars — ou "
+               "l'ancien format « | »). Sans fichier déposé, ce sont les exports fournis avec l'app qui sont utilisés. "
+               "Chaque pièce est rattachée à l'engin du parc par son immatriculation, son n° de châssis ou son code ; "
+               "seules les pièces qui changent sont réécrites, et chaque changement est tracé dans l'historique.")
+    up = st.file_uploader("Exports VigieFlotte plus récents (facultatif)", type=["csv", "psv", "txt"],
                           accept_multiple_files=True, key="pc-rep-up")
-    fichiers = {}
-    for f in up or []:
-        n = f.name.lower()
-        for cle in ("engins", "camions", "couples"):
-            if cle in n:
-                fichiers[f"{cle}.psv"] = f.getvalue().decode("utf-8", errors="replace")
+    fichiers = {f.name: f.getvalue().decode("utf-8-sig", errors="replace") for f in up or []}
     rep = lire_reprise(fichiers=fichiers or None)
+    if fichiers and not rep["sources"]:
+        st.warning("Fichiers non reconnus : déposez les exports VigieFlotte (engins, camions, porte-chars).")
     pcs, anomalies = rapprocher(ctx, rep)
+    ap = apercu(ctx, pcs)
     st.caption(f"Lu : {len(rep['vehicules'])} véhicule(s), {len(pcs)} pièce(s) rattachée(s) au parc, "
-               f"{len(rep['couples'])} couple(s) porte-chars.")
+               f"{len(rep['couples'])} couple(s) porte-chars. Par rapport à l'app : **{ap['nouvelles']}** nouvelle(s), "
+               f"**{ap['modifiees']}** modifiée(s) dont {ap['dates_effacees']} échéance(s) vidée(s), "
+               f"{ap['identiques']} identique(s).")
     if anomalies:
         with st.expander(f"⚠️ {len(anomalies)} point(s) à vérifier dans les fichiers", expanded=True):
             st.markdown("\n".join(f"- {x}" for x in anomalies))
-    if st.button(f"📥 Charger {len(pcs)} pièce(s) et {len(rep['couples'])} couple(s)", type="primary",
-                 key="pc-rep-go", disabled=not pcs):
+    if st.button(f"📥 Mettre à jour ({ap['nouvelles'] + ap['modifiees']} pièce(s), {len(rep['couples'])} couple(s))",
+                 type="primary", key="pc-rep-go", disabled=not pcs):
         n = ecrire(ctx, pcs, action="Reprise VigieFlotte")
-        cour = {(as_text(x).upper(), as_text(y).upper()) for x, y in zip(c["Véhicule A"], c["Véhicule B"])} if len(c) else set()
-        nv = [{"ID_Couple": nouvel_id(8), **x, "Notes": "", "Actif": "Oui", "Mis à jour le": maintenant(),
-               "Mis à jour par": ctx.user["Nom"]} for x in rep["couples"]
-              if (x["Véhicule A"], x["Véhicule B"]) not in cour and x["Véhicule A"]]
+        quand, qui = maintenant(), ctx.user["Nom"]
+        cour = {(as_text(x).upper(), as_text(y).upper()): (as_text(i), as_text(e)) for i, x, y, e in
+                zip(c["ID_Couple"], c["Véhicule A"], c["Véhicule B"], c["Échéance"])} if len(c) else {}
+        nv, maj = [], {}
+        for x in rep["couples"]:
+            k = (x["Véhicule A"], x["Véhicule B"])
+            if not x["Véhicule A"]:
+                continue
+            if k in cour:
+                if cour[k][1] != x["Échéance"]:
+                    maj[cour[k][0]] = {"Échéance": x["Échéance"], "Mis à jour le": quand, "Mis à jour par": qui}
+            else:
+                nv.append({"ID_Couple": nouvel_id(8), **x, "Notes": "", "Actif": "Oui", "Mis à jour le": quand,
+                           "Mis à jour par": qui})
         if nv:
             ctx.get_store().append("PORTE_CHARS", nv)
+        if maj:
+            ctx.get_store().update_many("PORTE_CHARS", "ID_Couple", maj)
+        if nv or maj:
             ctx.refresh(False)
-        st.session_state["pc-msg"] = f"Reprise terminée : {n} pièce(s) écrite(s), {len(nv)} couple(s) ajouté(s)."
+        st.session_state["pc-msg"] = (f"Mise à jour terminée : {n} pièce(s) modifiée(s) ou créée(s), {len(nv)} couple(s) "
+                                      f"ajouté(s), {len(maj)} échéance(s) porte-chars mise(s) à jour.")
         st.rerun()
     if st.session_state.get("pc-msg"):
         st.success(st.session_state.pop("pc-msg"))

@@ -463,3 +463,12 @@ Nouveaux onglets de base (créés automatiquement) : MARCHES, DQE, ATTACHEMENTS,
   état des pièces dans la recherche rapide.
 - Abandonné de VigieFlotte : connexion et rôles propres, base Neon / SQLAlchemy, Plotly / AgGrid, thème olive,
   GitHub Actions, page d'audit séparée, carte de chaleur.
+
+## Flotte (Logistique › 🚜 Flotte, `flotte.py`)
+- Toute la flotte du parc, une ligne par équipement : catégorie, famille, marque (reconnue dans « Marque / Modèle »
+  puis la désignation, orthographes corrigées : CATEPILAR → CATERPILLAR…), modèle, immatriculation, n° de série,
+  chantier, conducteur, puissance, dernier compteur, consommation théorique, état à la dernière saisie, pièces.
+- Indicateurs et graphiques : effectifs par catégorie (combien de chargeuses, de pelles…), par marque, par famille,
+  par chantier, par état du jour. Filtres sur chaque colonne ; graphiques et exports suivent la sélection.
+- Exports : PDF A4 paysage (chiffres clés, 2 graphiques, effectifs par catégorie avec principales marques, liste
+  complète) et Excel (flotte + feuilles par catégorie, famille, marque, chantier).

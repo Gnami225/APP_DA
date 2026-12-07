@@ -476,3 +476,55 @@ def repartition(df: pd.DataFrame, cat: str, val: str, titre: str, cle: str, unit
                     f'color:{TEXTE}"><span style="width:.7rem;height:.7rem;border-radius:50%;background:{col};'
                     f'display:inline-block;margin-right:.4rem"></span>{html.escape(leg[c])}</span>' for c, col in zip(dom, rng))
     st.markdown(f'<div style="margin:-.2rem 0 .4rem">{puces}</div>', unsafe_allow_html=True)
+
+
+def filtres(df: pd.DataFrame, cle: str, colonnes: list[str] | None = None, ouvert: bool = False) -> pd.DataFrame:
+    """Filtres sur toutes les colonnes d'un tableau, dans un volet repliable : liste à cocher pour les colonnes
+    à peu de valeurs, plage pour les nombres et les dates, recherche de texte pour le reste. Renvoie les lignes
+    retenues."""
+    import datetime as _dt
+    if not len(df):
+        return df
+    cols = colonnes or list(df.columns)
+    actifs = sum(1 for c in cols if st.session_state.get(f"{cle}-f-{c}") not in (None, [], ""))
+    with st.expander("🔎 Filtrer les colonnes" + (f" ({actifs} filtre(s) actif(s))" if actifs else ""),
+                     expanded=ouvert or bool(actifs)):
+        q = st.text_input("Rechercher partout", key=f"{cle}-q", placeholder="un mot, un code, une immatriculation…")
+        grille = st.columns(3)
+        out = df
+        for i, c in enumerate(cols):
+            s = df[c]
+            zone = grille[i % 3]
+            num = pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
+            dates = s.dropna().map(lambda v: isinstance(v, (_dt.date, pd.Timestamp))).all() and s.notna().any()
+            if num and s.nunique() > 12:
+                v = s.dropna()
+                lo, hi = float(v.min()), float(v.max())
+                if lo < hi:
+                    entier = bool((v == v.round()).all())
+                    if entier:
+                        lo, hi = int(lo), int(hi)
+                    r = zone.slider(c, lo, hi, (lo, hi), key=f"{cle}-f-{c}", format="%d" if entier else None)
+                    if r != (lo, hi):
+                        out = out.loc[out[c].between(r[0], r[1])]
+            elif dates:
+                v = pd.to_datetime(s.dropna())
+                lo, hi = v.min().date(), v.max().date()
+                r = zone.date_input(c, value=(), min_value=lo, max_value=hi, format="DD/MM/YYYY", key=f"{cle}-f-{c}")
+                if isinstance(r, tuple) and len(r) == 2:
+                    d = pd.to_datetime(out[c], errors="coerce")
+                    out = out.loc[(d >= pd.Timestamp(r[0])) & (d <= pd.Timestamp(r[1]))]
+            elif s.astype(str).nunique() <= 60:
+                opts = sorted(s.map(lambda x: "" if x is None or (isinstance(x, float) and x != x) else str(x)).unique())
+                sel = zone.multiselect(c, opts, key=f"{cle}-f-{c}", placeholder="Tout")
+                if sel:
+                    out = out.loc[out[c].map(lambda x: "" if x is None or (isinstance(x, float) and x != x)
+                                             else str(x)).isin(sel)]
+            else:
+                t = zone.text_input(c, key=f"{cle}-f-{c}", placeholder="contient…")
+                if t.strip():
+                    out = out.loc[out[c].astype(str).str.contains(t.strip(), case=False, regex=False)]
+        if q.strip() and len(out):
+            txt = out.astype(str).agg(" ".join, axis=1)
+            out = out.loc[txt.str.contains(q.strip(), case=False, regex=False)]
+    return out
