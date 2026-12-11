@@ -104,8 +104,27 @@ div[class*="st-key-module-"]:hover{{box-shadow:0 6px 22px rgba(0,0,0,.08);transf
 flex-wrap:wrap}} .pwc-mod .s{{color:#6f6f6a;font-size:.86rem;line-height:1.35}}
 .pwc-mbadge{{background:{ORANGE};color:#fff;border-radius:1rem;padding:.05rem .55rem;font-size:.72rem;font-weight:700}}
 .pwc-modtitre{{font-weight:800;font-size:1.15rem}}
-.st-key-nav-module div{{flex-wrap:wrap!important;overflow:visible!important}}
-.st-key-nav-module button{{margin-bottom:.15rem}}
+button:is([data-testid^="stBaseButton-pills"],[data-variant="pills"]){{border-radius:6px!important}}
+.st-key-nav-barre .pwc-modtitre{{margin:0;line-height:1.2}}
+/* ---- barre de navigation des modules : onglets plats, soulignement animé ---- */
+.st-key-nav-barre{{background:#fff;border:1px solid #ecebe6;border-radius:8px;padding:.3rem .45rem!important;
+  box-shadow:0 1px 2px rgba(20,20,20,.04);margin-bottom:.35rem}}
+.st-key-nav-module div{{flex-wrap:wrap!important;overflow:visible!important;gap:.1rem!important}}
+.st-key-nav-module button{{position:relative;border:0!important;border-radius:6px!important;background:transparent!important;
+  box-shadow:none!important;padding:.42rem .7rem .5rem!important;min-height:0!important;color:#55554f!important;
+  font-weight:600;letter-spacing:.005em}}
+.st-key-nav-module button p{{font-size:.86rem!important;font-weight:600!important;color:inherit!important}}
+.st-key-nav-module button::after{{content:"";position:absolute;left:.7rem;right:.7rem;bottom:.12rem;height:2px;
+  border-radius:2px;background:{ORANGE};transform:scaleX(0);transform-origin:center;opacity:0}}
+.st-key-nav-module button:hover{{background:#f6f5f1!important;color:#141414!important}}
+.st-key-nav-module button:hover::after{{transform:scaleX(.35);opacity:.35}}
+.st-key-nav-module button:is([data-testid="stBaseButton-pillsActive"],[aria-checked="true"],[data-selected="true"]){{color:{ORANGE}!important;background:#fff6ea!important}}
+.st-key-nav-module button:is([data-testid="stBaseButton-pillsActive"],[aria-checked="true"],[data-selected="true"]) p{{font-weight:750!important}}
+.st-key-nav-module button:is([data-testid="stBaseButton-pillsActive"],[aria-checked="true"],[data-selected="true"])::after{{transform:scaleX(1);opacity:1}}
+.st-key-nav-module button:focus-visible{{outline:2px solid {ORANGE}!important;outline-offset:1px}}
+.st-key-nav-accueil button{{border:0!important;border-right:1px solid #ecebe6!important;border-radius:6px 0 0 6px!important;
+  background:transparent!important;box-shadow:none!important;color:#141414!important;font-weight:700}}
+.st-key-nav-accueil button:hover{{background:#f6f5f1!important;color:{ORANGE}!important}}
 .st-key-carte-afaire{{background:#fff8f2;border-color:#f9c7a5!important}}
 .pwc-afaire{{font-size:.78rem;font-weight:700;color:#8a8a85;text-transform:uppercase;letter-spacing:.04em}}
 .st-key-afaire button{{background:#fff4ec!important;border:1px solid #f9c7a5!important;border-radius:1rem!important;
@@ -2541,7 +2560,8 @@ def _accueil(user: dict, onglets: dict, items: list[tuple]):
 def _navigation(onglets: dict, module: str):
     """Barre de menu d'un module : retour à l'accueil + accès direct aux autres modules."""
     large = (st.session_state.get("user") or {}).get("Rôle") in LARGE
-    c0, c1 = st.columns([1, 9] if large else [1.6, 8.4], vertical_alignment="center")  # page étroite : bouton lisible
+    barre = st.container(key="nav-barre")
+    c0, c1 = barre.columns([1, 9] if large else [1.6, 8.4], vertical_alignment="center")  # page étroite : bouton lisible
     c0.button("🏠 Accueil", key="nav-accueil", on_click=_ouvrir, args=(None,), width="stretch")
     noms = list(onglets)
     if len(noms) > 1:

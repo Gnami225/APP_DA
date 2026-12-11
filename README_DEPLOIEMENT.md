@@ -481,3 +481,22 @@ Nouveaux onglets de base (créés automatiquement) : MARCHES, DQE, ATTACHEMENTS,
   de la liste (véhicules légers, pick-up, PELL05) gardent leur code.
 - DA : « Engin concerné » se cherche par immatriculation, catégorie, marque, modèle, n° de châssis ou code (ancien
   code reconnu) ; le code officiel est enregistré.
+
+## Mise à jour — Travaux (saisie pas à pas, journal, rapport) et achats
+
+- **Achats** : les acheteurs voient toutes les DA émises, avec une colonne « Validation » (attend le visa du service, visée · attend la DG, validée DG, rejetée). Une DA non validée s'ouvre en consultation (🔒) ; TCP et BC restent réservés aux DA validées par la DG.
+- **Travaux › 📝 Saisie du jour** (conducteurs de travaux, DT, admin) :
+  - 🧭 *Pas à pas* : journal du jour (météo, effectif, encadrement, matériel, incidents, observations) puis tâches une par une — recherche par n° ou mot, marché / réalisé / reste affichés, saisie en quantité du jour ou en % atteint, « tâche terminée » — rapport du jour modifiable, photos, enregistrement.
+  - 📥 *Importer un journal de chantier (IA)* : photo, PDF, Word, Excel → la date, les conditions et les travaux sont lus et rattachés au DQE, à ajuster avant l'enregistrement.
+  - 📋 *Tableau complet* : l'ancienne saisie, pour les utilisateurs avancés.
+- **Travaux › 📑 Rapport de chantier** : période au choix, chiffres clés, progression par section, travaux, journal ; export PDF (visas conducteur / DT) et Excel.
+- Nouvelle table **JOURNAL_CHANTIER** (créée automatiquement au démarrage).
+- Menu des modules redessiné : barre d'onglets plats, soulignement animé du module actif.
+
+## Mise à jour — fluidité et animations (motion.py)
+
+- Recalcul : la page n'est plus grisée à chaque clic. Une fine barre orange court en haut si le recalcul dépasse 0,15 s ; le contenu ne s'estompe légèrement qu'au-delà de 0,45 s.
+- Menu des modules : un trait orange glisse vers le module choisi dès le clic.
+- Chiffres clés : défilent à l'arrivée, puis de l'ancienne à la nouvelle valeur quand un filtre les change.
+- Nouveaux blocs en fondu court ; listes déroulantes, menus et fenêtres qui s'ouvrent en douceur ; encadrés dépliables et barres de progression animés.
+- Toujours coupé si le téléphone demande moins d'animations, ou via Administration › Paramètres « Interface : animations » = Non.

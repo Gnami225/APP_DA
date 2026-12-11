@@ -954,3 +954,64 @@ def build_flotte_pdf(param: dict, kpi: list[tuple[str, str]], recap: list[list],
                          [c * mm for c in (20, 34, 27, 46, 27, 38, 30, 10, 24, 21)], aligne_droite={7, 8})]
     doc.build(els, onFirstPage=_pied_pwc(societe, titre), onLaterPages=_pied_pwc(societe, titre))
     return buf.getvalue()
+
+
+# =========================================================================== rapport de chantier
+def build_rapport_chantier_pdf(param: dict, info: dict, kpi: list[tuple[str, str]], graphes: list[bytes],
+                               t_sec: list[list], t_trv: list[list], t_jr: list[list], alertes: list[str]) -> bytes:
+    """Rapport de chantier sur une période (A4 portrait) : chiffres clés, graphiques, progression par section,
+    points d'attention, travaux réalisés, journal de chantier, visas."""
+    import graphes_export as GX
+    buf = io.BytesIO()
+    societe = as_text(param.get("Nom Société")) or "PUBLIC WORK CONTRACTOR (PWC)"
+    titre = "RAPPORT DE CHANTIER"
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=10 * mm, rightMargin=10 * mm, topMargin=10 * mm,
+                            bottomMargin=12 * mm, title=f"{titre} — {info.get('chantier')}", author=societe)
+    W = 190 * mm
+    els = [_entete_log(param, titre, f"Période<br/>{_esc(as_text(info.get('periode')))}", W), Spacer(1, 2.5 * mm)]
+    ident = [[_p("Chantier", "th"), _p(as_text(info.get("chantier")), "bc_l"), _p("N° marché", "th"),
+              _p(as_text(info.get("marche")) or "—", "bc_l")],
+             [_p("Maître d'ouvrage", "th"), _p(as_text(info.get("mo")) or "—", "bc_l"), _p("Édité le", "th"),
+              _p(as_text(info.get("edite")), "bc_l")]]
+    t = Table(ident, colWidths=[30 * mm, 70 * mm, 25 * mm, 65 * mm])
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    els += [t, Spacer(1, 3 * mm)]
+    n = 4
+    rows = []
+    for i in range(0, len(kpi), n):
+        part = kpi[i:i + n] + [("", "")] * (n - len(kpi[i:i + n]))
+        rows += [[_p(a, "th") for a, _ in part], [_p(b, "bc_cb") for _, b in part]]
+    k = Table(rows, colWidths=[W / n] * n)
+    k.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    els += [k, Spacer(1, 3 * mm)]
+    if graphes:
+        g = Table([[GX.image(x, 92) for x in graphes[:2]]], colWidths=[W / 2] * 2)
+        g.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        els += [g, Spacer(1, 3 * mm)]
+    els += [_p("PROGRESSION PAR SECTION", "sec"), Spacer(1, 1.5 * mm),
+            _tableau_log(["Section", "Début", "Fin", "Progression", "Exécuté période (F HT)"], t_sec,
+                         [c * mm for c in (82, 22, 22, 26, 38)], aligne_droite={1, 2, 3, 4})]
+    if alertes:
+        els += [Spacer(1, 3 * mm), _p("POINTS D'ATTENTION", "sec"), Spacer(1, 1 * mm)]
+        els += [_p(f"• {a}", "bc_l") for a in alertes]
+    els += [Spacer(1, 3 * mm), _p(f"TRAVAUX RÉALISÉS SUR LA PÉRIODE ({len(t_trv)})", "sec"), Spacer(1, 1.5 * mm)]
+    if t_trv:
+        tot = sum(to_num(r[-1].replace(" ", "").replace(" ", "")) for r in t_trv)
+        els.append(_tableau_log(["Date", "N°", "Désignation", "Quantité", "Unité", "PK", "Valeur HT"],
+                                t_trv + [["", "", "TOTAL", "", "", "", f"{tot:,.0f}".replace(",", " ")]],
+                                [c * mm for c in (19, 13, 76, 20, 13, 25, 24)], aligne_droite={3, 6},
+                                gras_derniere=True))
+    else:
+        els.append(_p("Aucun attachement validé sur la période.", "bc_l"))
+    els += [Spacer(1, 3 * mm), _p(f"JOURNAL DE CHANTIER ({len(t_jr)} jour(s))", "sec"), Spacer(1, 1.5 * mm)]
+    if t_jr:
+        els.append(_tableau_log(["Date", "Météo", "Effectif", "Matériel", "Incidents", "Observations"], t_jr,
+                                [c * mm for c in (19, 24, 15, 42, 45, 45)], aligne_droite={2}))
+    else:
+        els.append(_p("Aucun journal saisi sur la période.", "bc_l"))
+    sig = Table([[_p("Le conducteur de travaux", "bc_cb"), _p("Le directeur technique", "bc_cb")], ["", ""]],
+                colWidths=[W / 2] * 2, rowHeights=[8 * mm, 22 * mm])
+    sig.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID)]))
+    els += [Spacer(1, 5 * mm), KeepTogether(sig)]
+    doc.build(els, onFirstPage=_pied_pwc(societe, titre), onLaterPages=_pied_pwc(societe, titre))
+    return buf.getvalue()

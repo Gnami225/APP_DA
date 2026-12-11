@@ -387,13 +387,13 @@ def onglet_travaux(ctx):
         return
     vues = []
     if role in ROLES_TRAVAUX_SAISIE:
-        vues.append("📝 Attachement du jour")
+        vues.append("📝 Saisie du jour")
     if role in ROLES_TRAVAUX_VALID:  # saisies validées d'office : l'écran n'apparaît que s'il reste des saisies
         a = ctx.load("ATTACHEMENTS")
         n = int(((a["Statut"].map(as_text) == "Saisi") & (a["Chantier"].map(as_text) == ch)).sum())
         if n:
             vues.append(f"✅ Validation ({n})")
-    vues += ["📊 Avancement", "🧾 Situations"]
+    vues += ["📊 Avancement", "📑 Rapport de chantier", "🧾 Situations"]
     if role in ROLES_TRAVAUX_VALID:
         vues.append("⚙️ Marché & DQE")
     if ch not in avec_dqe:
@@ -409,8 +409,11 @@ def onglet_travaux(ctx):
                              label_visibility="collapsed") or defaut
     if v.startswith("✅") and not any(x == v for x in vues):
         v = next(x for x in vues if x.startswith("✅"))
+    import journal_chantier as JC
     if v.startswith("📝"):
-        vue_saisie(ctx, ch)
+        JC.vue_journee(ctx, ch)
+    elif v.startswith("📑"):
+        JC.vue_rapport(ctx, ch)
     elif v.startswith("✅"):
         vue_validation(ctx, ch)
     elif v.startswith("📊"):

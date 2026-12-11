@@ -32,8 +32,10 @@ div[class*="st-key-module-"] .pwc-mod .i{{display:inline-block;transition:transf
 div[class*="st-key-module-"]:hover .pwc-mod .i{{transform:scale(1.12) rotate(-4deg)}}
 div[data-testid="stMetric"]{{transition:transform .2s {EASE},box-shadow .2s {EASE}}}
 div[data-testid="stMetric"]:hover{{transform:translateY(-2px);box-shadow:0 8px 22px rgba(20,20,20,.08)}}
-.st-key-nav-module button{{transition:background-color .2s {EASE},color .2s,border-color .2s,transform .12s}}
-.st-key-nav-module button:active{{transform:scale(.96)}}
+.st-key-nav-module button{{transition:background-color .22s {EASE},color .22s {EASE}}}
+.st-key-nav-module button::after{{transition:transform .32s {EASE},opacity .25s {EASE}}}
+.st-key-nav-module button:active{{background:#f0eee8!important}}
+.st-key-nav-accueil button{{transition:background-color .2s {EASE},color .2s}}
 input:focus,textarea:focus{{transition:box-shadow .2s}}
 /* confirmations : la coche « surgit », le bandeau glisse en place */
 @keyframes pwc-glisse{{from{{opacity:0;transform:translateY(-6px)}}to{{opacity:1;transform:none}}}}
@@ -52,6 +54,38 @@ div[data-testid="stToast"]{{animation:pwc-glisse .3s {EASE} both}}
 div[data-testid="stSpinner"]>div{{border-radius:10px;padding:.5rem .8rem;color:#8a8a85;
   background:linear-gradient(90deg,#f4f3ef 0,#fbfaf7 40%,#f4f3ef 80%);background-size:600px 100%;
   animation:pwc-scintille 1.3s linear infinite}}
+/* recalcul : la page n'est plus grisée d'un coup. Si le recalcul dure, l'ancien contenu s'estompe légèrement
+   après 0,45 s ; une fine barre orange court en haut de l'écran. Un clic rapide ne montre donc rien. */
+div[data-testid="stElementContainer"][data-stale="true"]{{opacity:.78!important;transition:opacity .3s ease .45s!important}}
+div[data-testid="stElementContainer"][data-stale="false"]{{opacity:1!important;transition:opacity .15s ease!important}}
+@keyframes pwc-charge{{0%{{transform:translateX(-100%) scaleX(.35)}}55%{{transform:translateX(30%) scaleX(.55)}}
+  100%{{transform:translateX(110%) scaleX(.3)}}}}
+.stApp::before{{content:"";position:fixed;top:0;left:0;right:0;height:2px;z-index:999999;pointer-events:none;
+  background:linear-gradient(90deg,transparent,{ORANGE} 30%,#ffb54d 70%,transparent);transform-origin:left;
+  opacity:0;transition:opacity .25s ease}}
+body:has([data-testid="stStatusWidgetRunningIcon"],[data-testid="stStatusWidgetRunningManIcon"],
+  [data-testid="stElementContainer"][data-stale="true"]) .stApp::before{{
+  opacity:1;transition:opacity .2s ease .15s;animation:pwc-charge 1.1s {EASE} infinite}}
+/* tout élément qui APPARAÎT (nouvelle vue, nouveau bloc) entre en fondu court ; ce qui reste en place ne bouge pas */
+@keyframes pwc-apparait{{from{{opacity:0}}to{{opacity:1}}}}
+div[data-testid="stMainBlockContainer"] div[data-testid="stElementContainer"]{{animation:pwc-apparait .22s ease-out both}}
+/* listes déroulantes, menus, fenêtres : ouverture en douceur */
+@keyframes pwc-pop{{from{{opacity:0;transform:translateY(-4px) scale(.985)}}to{{opacity:1;transform:none}}}}
+div[data-baseweb="popover"]>div{{animation:pwc-pop .16s {EASE} both;transform-origin:top center}}
+div[role="dialog"]{{animation:pwc-pop .24s {EASE} both}}
+div[data-testid="stDialog"]>div:first-child{{animation:pwc-apparait .2s ease both}}
+/* encadrés dépliables : ouverture fluide (navigateurs récents, sinon ouverture normale) */
+details{{interpolate-size:allow-keywords}}
+details::details-content{{height:0;overflow:clip;transition:height .28s {EASE},content-visibility .28s allow-discrete}}
+details[open]::details-content{{height:auto}}
+details summary svg{{transition:transform .25s {EASE}}}
+/* barres de progression : glissent vers leur nouvelle valeur au lieu de sauter */
+div[data-testid="stProgress"] div[role="progressbar"]>div>div>div{{transition:width .5s {EASE}}}
+/* indicateur glissant du menu des modules (posé par le script) : remplace le soulignement fixe */
+.st-key-nav-module{{position:relative}}
+.pwc-nav-ind{{position:absolute;left:0;top:0;height:2px;border-radius:2px;background:{ORANGE};pointer-events:none;
+  z-index:2;transition:transform .42s {EASE},width .42s {EASE},opacity .2s}}
+.st-key-nav-module.pwc-ind-on button::after{{display:none}}
 /* accessibilité : le téléphone demande moins d'animations → on les coupe */
 @media (prefers-reduced-motion: reduce){{*,*::before,*::after{{animation:none!important;transition:none!important}}}}
 </style><span class="pwc-invisible"></span>"""
@@ -83,29 +117,67 @@ div[data-testid="stProgress"] div[role="progressbar"]>div>div>div{{transform-ori
 JS_COMPTEURS = """<script>
 (function(){
   const w = window.parent && window.parent.document ? window.parent : window, doc = w.document;
-  if (w.__pwcCompteurs) return; w.__pwcCompteurs = true;   // un seul observateur pour toute la session
+  if (w.__pwcMotion) return; w.__pwcMotion = true;          // un seul observateur pour toute la session
   if (w.matchMedia && w.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  if (doc.querySelector('.pwc-anim-off')) return;
   const NB = /-?\\d[\\d\\u00a0\\u202f ]*(?:,\\d+)?/;
-  function anime(el){
-    if (el.dataset.pwcVu) return; el.dataset.pwcVu = "1";       // chaque indicateur n'est animé qu'une fois
-    const cible = el.querySelector('div') || el, txt = cible.textContent, m = txt.match(NB);
-    if (!m) return;
+  const dernier = w.__pwcValeurs = w.__pwcValeurs || {};    // dernière valeur vue par indicateur (libellé)
+  const lire = s => parseFloat(s.replace(/[\\s\\u00a0\\u202f]/g,'').replace(',','.'));
+  // --- chiffres : défilent de 0 à la valeur à l'arrivée, puis de l'ancienne à la nouvelle quand elle change
+  function anime(boite){
+    const el = boite.querySelector('[data-testid="stMetricValue"]'); if (!el || el.__pwcEnCours) return;
+    const cible = el.querySelector('div') || el, txt = cible.textContent;
+    if (el.dataset.pwcTxt === txt) return;
+    const lab = ((boite.querySelector('[data-testid="stMetricLabel"]')||{}).textContent || '').trim();
+    el.dataset.pwcTxt = txt;
+    const m = txt.match(NB); if (!m) return;
     const brut = m[0].replace(/[\\s\\u00a0\\u202f]+$/, ''), dec = (brut.split(',')[1] || '').length;
-    const val = parseFloat(brut.replace(/[\\s\\u00a0\\u202f]/g,'').replace(',','.'));
-    if (!isFinite(val) || Math.abs(val) < 2) return;
-    const orig = [...cible.childNodes];                         // nœuds de Streamlit, remis tels quels à la fin
-    const avant = txt.slice(0, m.index), apres = txt.slice(m.index + brut.length);
+    const val = lire(brut); if (!isFinite(val)) return;
+    const neuf = !(lab in dernier), de = neuf ? 0 : dernier[lab]; dernier[lab] = val;
+    if (de === val || (neuf && Math.abs(val) < 2)) return;
+    const orig = [...cible.childNodes], avant = txt.slice(0, m.index), apres = txt.slice(m.index + brut.length);
     const fmt = v => v.toLocaleString('fr-FR',{minimumFractionDigits:dec,maximumFractionDigits:dec}).replace(/\\u202f/g,' ');
-    const t0 = performance.now(), d = 900;
+    const t0 = performance.now(), d = de === 0 ? 900 : 600;
+    el.__pwcEnCours = true;
     function pas(t){
       const p = Math.min(1,(t-t0)/d), e = 1-Math.pow(1-p,3);
-      if (p < 1) { cible.textContent = avant + fmt(val*e) + apres; requestAnimationFrame(pas); }
-      else cible.replaceChildren(...orig);
+      if (p < 1) { cible.textContent = avant + fmt(de + (val-de)*e) + apres; requestAnimationFrame(pas); }
+      else { cible.replaceChildren(...orig); el.__pwcEnCours = false; }
     }
     requestAnimationFrame(pas);
   }
-  const scan = () => doc.querySelectorAll('[data-testid="stMetricValue"]').forEach(anime);
-  scan(); new MutationObserver(scan).observe(doc.body,{childList:true,subtree:true});
+  // --- menu des modules : un seul trait orange qui glisse vers l'onglet choisi
+  function indicateur(){
+    const nav = doc.querySelector('.st-key-nav-module'); if (!nav) return;
+    const actif = nav.querySelector('button[aria-checked="true"],button[data-selected="true"],button[data-testid="stBaseButton-pillsActive"]');
+    let ind = nav.querySelector(':scope > .pwc-nav-ind');
+    if (!actif) { if (ind) ind.style.opacity = 0; return; }
+    const r = actif.getBoundingClientRect(), n = nav.getBoundingClientRect();
+    if (!r.width) return;
+    const x = r.left - n.left + 11, y = r.bottom - n.top - 4, lg = r.width - 22;
+    const cle = x.toFixed(1)+'/'+y.toFixed(1)+'/'+lg.toFixed(1);
+    if (ind && ind.dataset.cle === cle) return;
+    if (!ind) {
+      ind = doc.createElement('div'); ind.className = 'pwc-nav-ind'; nav.appendChild(ind); nav.classList.add('pwc-ind-on');
+      const p = w.__pwcNavPos;                               // reprend là où il était avant le changement d'écran
+      ind.style.transition = 'none';
+      ind.style.width = (p ? p.lg : lg) + 'px'; ind.style.transform = `translate(${p ? p.x : x}px,${p ? p.y : y}px)`;
+      void ind.offsetWidth; ind.style.transition = '';
+    }
+    ind.dataset.cle = cle; ind.style.opacity = 1;
+    ind.style.width = lg + 'px'; ind.style.transform = `translate(${x}px,${y}px)`;
+    w.__pwcNavPos = {x, y, lg};
+  }
+  let prevu = false;
+  function scan(){
+    if (prevu) return; prevu = true;
+    requestAnimationFrame(() => { prevu = false;
+      doc.querySelectorAll('[data-testid="stMetric"]').forEach(anime); indicateur(); });
+  }
+  scan();
+  new MutationObserver(scan).observe(doc.body,{childList:true,subtree:true,characterData:true,
+                                               attributes:true,attributeFilter:['aria-checked','data-selected']});
+  w.addEventListener('resize', scan);
 })();
 </script><span class="pwc-invisible"></span>"""
 

@@ -14,7 +14,7 @@ import re
 import pandas as pd
 import streamlit as st
 
-from logic import (as_text, fmt_date, fmt_montant, maintenant, montant_ligne, next_numero_tcp, nouvel_id,
+from logic import (as_text, fmt_date, fmt_dh, fmt_montant, maintenant, montant_ligne, next_numero_tcp, nouvel_id,
                    numero_bc, to_date, to_num, totaux, tva_ligne)
 from pdf import build_bc_pdf, build_tcp_pdf
 from schema import COLISAGES, CONDITIONS_DEFAUT, LIGNE_BC_RETIREE, PARAMETRES_DEFAUT, ROLES_ACHATS, STATUTS_BC, TABLES
@@ -199,19 +199,42 @@ def _vue_da(ctx):
     v[["Lignes", "Ouvertes", "Cmd"]] = v[["Lignes", "Ouvertes", "Cmd"]].fillna(0).astype(int)
 
     def etat(r):
-        if r["Statut"] not in DA_OUVERTES:
+        stt = as_text(r["Statut"])
+        if stt in ("Émise", "Validée Resp. service"):
+            return "⏳ En validation"
+        if stt == "Rejetée":
+            return "❌ Rejetée"
+        if stt == "Annulée":
+            return "🚫 Annulée"
+        if stt not in DA_OUVERTES:
             return "—"
         if r["Ouvertes"] == 0:
             return "Commandée"
         return "Partielle" if r["Cmd"] else "À commander"
+
+    def validation(r):
+        stt = as_text(r["Statut"])
+        if stt == "Émise":
+            return "🟡 Attend le visa du service"
+        if stt == "Validée Resp. service":
+            return f"🟠 Visée par le service ({fmt_dh(r.get('Date visa Resp. service'))}) · attend la DG"
+        if stt == "Validée DG":
+            return f"🟢 Validée DG ({fmt_dh(as_text(r.get('Validé le')) or r.get('Date validation'))})"
+        if stt == "Rejetée":
+            return f"🔴 Rejetée — {as_text(r.get('Motif rejet')) or 'motif non précisé'}"
+        return stt
     v["Achat"] = v.apply(etat, axis=1)
+    v["Validation"] = v.apply(validation, axis=1)
     k1, k2, k3 = st.columns(3)
     k1.metric("DA validées à commander", int((v["Achat"] == "À commander").sum()))
     k2.metric("Partiellement commandées", int((v["Achat"] == "Partielle").sum()))
     k3.metric("DA en attente de validation", int(v["Statut"].isin(["Émise", "Validée Resp. service"]).sum()))
     c1, c2 = st.columns(2)
-    choix = c1.multiselect("Situation achat", ["À commander", "Partielle", "Commandée", "—"],
-                           default=["À commander", "Partielle"], key="ach-da-f")
+    choix = c1.multiselect("Situation achat", ["⏳ En validation", "À commander", "Partielle", "Commandée",
+                                               "❌ Rejetée", "🚫 Annulée"],
+                           default=["⏳ En validation", "À commander", "Partielle"], key="ach-da-f",
+                           help="Les DA en validation sont visibles pour anticiper (prix, fournisseurs), mais un TCP "
+                                "ou un BC ne peut être lancé qu'une fois la DA validée par la Direction.")
     cherche = c2.text_input("N° DA, chantier ou demandeur", key="ach-da-q")
     if choix:
         v = v.loc[v["Achat"].isin(choix)]
@@ -221,14 +244,25 @@ def _vue_da(ctx):
             lambda r: q in " ".join(r).lower(), axis=1).astype(bool)]
     v = v.sort_values("Créé le", ascending=False).head(300)
     v["Date"] = v["Date DA"].map(fmt_date)
-    st.dataframe(v[["N° DA", "Date", "Chantier", "Demandeur", "Priorité", "Statut", "Achat", "Lignes", "Ouvertes"]]
-                 .rename(columns={"Ouvertes": "Lignes à commander"}), hide_index=True, width="stretch")
+    st.dataframe(v[["N° DA", "Date", "Chantier", "Demandeur", "Priorité", "Validation", "Achat", "Lignes", "Ouvertes"]]
+                 .rename(columns={"Ouvertes": "Lignes à commander"}), hide_index=True, width="stretch",
+                 column_config={"Validation": st.column_config.TextColumn(width="large")})
     if not len(v):
         return
     lab = {r["_id"]: f"{as_text(r['N° DA'])} · {r['Achat']}" for _, r in v.iterrows()}
     id_da = st.selectbox("Détail d'une DA", list(lab), format_func=lab.get, index=None, key="ach-da-sel",
                          placeholder="Choisir une DA")
     if id_da:
+        r0 = v.loc[v["_id"] == id_da].iloc[0]
+        if as_text(r0["Statut"]) not in DA_OUVERTES:
+            st.warning(f"🔒 **{as_text(r0['N° DA'])} n'est pas encore validée** ({r0['Validation']}). Vous pouvez la "
+                       "consulter et préparer la consultation, mais le TCP et le BC ne seront possibles qu'après la "
+                       "validation de la Direction.")
+            dl = ctx.load("HISTORIQUE_ARTICLES")
+            dl = dl.loc[dl["ID_DA"].map(as_text) == id_da]
+            st.dataframe(dl[["N° Ligne", "Désignation", "Référence", "Code_Parc", "Colisage", "Quantité",
+                             "Statut ligne"]].sort_values("N° Ligne"), hide_index=True, width="stretch")
+            return
         l = sl.loc[sl["ID_DA"].map(as_text) == id_da].sort_values("N° Ligne")
         st.dataframe(l[["N° Ligne", "Désignation", "Référence", "Code_Parc", "Colisage", "Qté DA",
                         "Qté commandée", "Reste à commander", "BC", "Statut ligne"]],

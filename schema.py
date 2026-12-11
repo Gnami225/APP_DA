@@ -76,6 +76,10 @@ TABLES = {
                      "Quantité", "PK début", "PK fin", "Côté", "Observation", "Photo", "Saisi par", "Créé le",
                      "Statut", "Validé par", "Validé le", "Motif"],
     # situations de travaux (décomptes) mensuelles
+    # journal de chantier quotidien (saisi ou importé et lu par l'IA) : conditions du jour, moyens, faits marquants
+    "JOURNAL_CHANTIER": ["ID_Journal", "Chantier", "Date", "Météo", "Effectif", "Encadrement", "Matériel",
+                         "Travaux", "Incidents", "Observations", "Source", "Fichier", "Lien", "Saisi par",
+                         "Créé le"],
     "SITUATIONS": ["ID_Situation", "Chantier", "N° situation", "Période du", "Période au", "Cumul HT",
                    "Précédent HT", "Montant période HT", "Retenue garantie", "Remboursement avance",
                    "Net HT", "TVA", "Net TTC", "Avancement %", "Établie le", "Établie par", "Statut"],
