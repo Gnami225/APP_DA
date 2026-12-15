@@ -1,10 +1,75 @@
 [theme]
-base = "light"
-primaryColor = "#F29200"
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#F4F4F4"
-textColor = "#1F1F1F"
-font = "sans serif"
+# Thème « Plan d'ingénieur » (voir theme.py). Polices servies par l'app : dossier static/.
+font = "IBM Plex Sans"
+headingFont = "IBM Plex Sans"
+codeFont = "IBM Plex Mono"
+baseFontSize = 15
+baseFontWeight = 400
+headingFontWeights = [500, 500, 500, 500, 500, 500]
+metricValueFontWeight = 500
+metricValueFontSize = "1.7rem"
+baseRadius = "3px"
+buttonRadius = "3px"
+showWidgetBorder = true
+
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/ibm-plex-sans-latin-400-normal.woff2"
+weight = 400
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/ibm-plex-sans-latin-500-normal.woff2"
+weight = 500
+[[theme.fontFaces]]
+family = "IBM Plex Sans"
+url = "app/static/ibm-plex-sans-latin-600-normal.woff2"
+weight = 600
+[[theme.fontFaces]]
+family = "IBM Plex Mono"
+url = "app/static/ibm-plex-mono-latin-400-normal.woff2"
+weight = 400
+[[theme.fontFaces]]
+family = "IBM Plex Mono"
+url = "app/static/ibm-plex-mono-latin-500-normal.woff2"
+weight = 500
+
+# Version claire (par défaut)
+[theme.light]
+primaryColor = "#0B3D91"
+backgroundColor = "#F5F8FC"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#0B2545"
+linkColor = "#0B3D91"
+borderColor = "#D3DEEB"
+dataframeBorderColor = "#E1E8F1"
+dataframeHeaderBackgroundColor = "#EEF3F9"
+dataframeHeaderTextColor = "#5A7090"
+blueColor = "#0B3D91"
+orangeColor = "#C26B00"
+greenColor = "#17603A"
+redColor = "#B42318"
+grayColor = "#5A7090"
+chartCategoricalColors = ["#0B3D91", "#F29200", "#5A86C5", "#17603A", "#8FA9D6", "#C26B00", "#5A7090", "#B42318"]
+chartSequentialColors = ["#EAF0F8", "#CCDAEE", "#A9C1E6", "#7FA0D6", "#5A86C5", "#3B6BB3", "#235AA6", "#0B3D91", "#082E6E", "#061F4B"]
+
+# Version sombre « Plan de nuit » : chaque utilisateur la choisit dans le menu ⋮ › Settings
+[theme.dark]
+primaryColor = "#FFA62B"
+backgroundColor = "#0B1E3F"
+secondaryBackgroundColor = "#10284F"
+textColor = "#E8F0FF"
+linkColor = "#8FB4F0"
+borderColor = "#24467F"
+dataframeBorderColor = "#1C3B70"
+dataframeHeaderBackgroundColor = "#0E2B5E"
+dataframeHeaderTextColor = "#8FA9D6"
+blueColor = "#8FB4F0"
+orangeColor = "#FFA62B"
+greenColor = "#86E3B9"
+redColor = "#F6A9B2"
+grayColor = "#8FA9D6"
+chartCategoricalColors = ["#8FB4F0", "#FFA62B", "#5A86C5", "#86E3B9", "#BFD5FF", "#F7C66B", "#8FA9D6", "#F6A9B2"]
+chartSequentialColors = ["#10284F", "#163A75", "#1F4A8E", "#2C5CA6", "#3E70BC", "#5A86C5", "#7FA0D6", "#A9C1E6", "#CCDAEE", "#EAF0F8"]
 
 [secrets]
 # secrets.toml : dossier .streamlit de l'app (Streamlit Cloud, PC) ou « Secret File » de l'hébergeur (Render)
@@ -16,6 +81,8 @@ enableXsrfProtection = true
 maxUploadSize = 50
 # compresse les échanges navigateur ↔ serveur : pages plus rapides sur les connexions mobiles des chantiers
 enableWebsocketCompression = true
+# polices et icônes du thème (dossier static/)
+enableStaticServing = true
 
 [runner]
 fastReruns = true
