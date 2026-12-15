@@ -12,14 +12,14 @@ import pandas as pd
 import streamlit as st
 
 # palette validée (contrôle daltonisme et lisibilité) : l'ordre est fixe, une couleur suit toujours la même série
-BLEU = "#257de0"
-SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"]
-AUTRES = "#a3a29c"
-TEXTE, TEXTE_2, GRILLE = "#191919", "#666666", "#e6e5e1"
+BLEU = "#0B3D91"
+SERIES = ["#0B3D91", "#F29200", "#4F9BD9", "#178060", "#A35A00", "#8FA9D6", "#B42318"]  # thème « plan »
+AUTRES = "#B8C4D3"
+TEXTE, TEXTE_2, GRILLE = "#5A7090", "#7C8DA8", "#D9E2EE"  # lisibles en clair et en Plan de nuit
 MAX_SERIES = 7
 # axes compacts à la française : 680k, 1,2M, 3Md
 _AXE = "replace(replace(format(datum.value, '~s'), 'G', 'Md'), '.', ',')"
-POLICE = "Source Sans Pro, Source Sans 3, -apple-system, Segoe UI, sans-serif"
+POLICE = "IBM Plex Sans, -apple-system, Segoe UI, sans-serif"
 
 
 def _sur(x):
@@ -82,7 +82,7 @@ def _base(ch: alt.Chart) -> alt.Chart:
                             labelColor=TEXTE_2, titleColor=TEXTE_2, labelFontSize=11.5, titleFontSize=11.5,
                             titleFontWeight="normal", labelLimit=240, labelPadding=6)
             .configure_axisY(gridOpacity=0.9)
-            .configure_legend(orient="bottom", title=None, labelFontSize=11.5, labelColor=TEXTE, symbolType="circle",
+            .configure_legend(orient="bottom", title=None, labelFontSize=11.5, labelColor=TEXTE, symbolType="square",
                               symbolSize=110, labelLimit=220, columnPadding=14)
             .configure_text(color=TEXTE_2))
 
@@ -118,7 +118,7 @@ def barres(df: pd.DataFrame, cat: str, val: str, titre: str, cle: str, fmt: str 
     b = alt.Chart(d).encode(y=alt.Y(f"{cat}:N", sort=ordre, title=None, scale=alt.Scale(paddingInner=0.38),
                                     axis=alt.Axis(grid=False, labelColor=TEXTE)),
                             x=alt.X(f"{val}:Q", title=titre_val, axis=_axe(entier)), tooltip=tip)
-    barres_ = b.mark_bar(cornerRadiusEnd=5, color=couleur or BLEU).encode(
+    barres_ = b.mark_bar(cornerRadiusEnd=1, color=couleur or BLEU).encode(
         opacity=alt.condition(sel, alt.value(1), alt.value(0.4))).add_params(sel)
     etiq = b.mark_text(align="left", dx=5, fontSize=11.5, color=TEXTE_2).encode(text="_lab:N")
     st.altair_chart(_base((barres_ + etiq).properties(height=alt.Step(30))), width="stretch")
@@ -162,7 +162,7 @@ def empile_mois(df: pd.DataFrame, mois: str, cat: str, val: str, titre: str, cle
     titre_val = f"{val}{f' ({unite})' if unite and unite not in val else ''}"
     entier = bool((d[val].fillna(0) % 1 == 0).all())
     sel = alt.selection_point(name="sm", fields=[cat], on="pointerover", clear="pointerout", empty=True)
-    ch = alt.Chart(d).mark_bar(cornerRadiusTopLeft=3, cornerRadiusTopRight=3, stroke="white", strokeWidth=1.5).encode(
+    ch = alt.Chart(d).mark_bar(cornerRadiusTopLeft=1, cornerRadiusTopRight=1, stroke="white", strokeWidth=1.5).encode(
         opacity=alt.condition(sel, alt.value(1), alt.value(0.35)),
         x=alt.X(f"{mois}:O", title=None, axis=alt.Axis(labelAngle=0), scale=alt.Scale(paddingInner=0.3)),
         y=alt.Y(f"sum({val}):Q", title=titre_val, axis=_axe(entier)),
@@ -218,7 +218,7 @@ def jauge_barres(df: pd.DataFrame, cat: str, val: str, titre: str, cle: str, tab
                                     axis=alt.Axis(grid=False, labelColor=TEXTE)),
                             x=alt.X(f"{val}:Q", title=val, scale=alt.Scale(domain=[0, 1]), axis=alt.Axis(format="%", tickCount=5)),
                             tooltip=[alt.Tooltip(f"{cat}:N"), alt.Tooltip(f"{val}:Q", format=".0%")])
-    ch = (b.mark_bar(color=BLEU, cornerRadiusEnd=5)
+    ch = (b.mark_bar(color=BLEU, cornerRadiusEnd=1)
           + b.mark_text(align="left", dx=4, fontSize=11, color=TEXTE_2).encode(text=alt.Text(f"{val}:Q",
                                                                                                format=".0%")))
     st.altair_chart(_base(ch.properties(height=alt.Step(30))), width="stretch")
@@ -270,7 +270,7 @@ def carte_chaleur(df: pd.DataFrame, x: str, y: str, val: str, texte: str, titre:
     base = alt.Chart(df).encode(x=alt.X(f"{x}:N", sort=ordre_x, title=None, axis=alt.Axis(labelAngle=0, orient="top")),
                                 y=alt.Y(f"{y}:N", sort=ordre_y, title=None))
     cases = base.mark_rect(cornerRadius=6, stroke="white", strokeWidth=3).encode(
-        color=alt.Color(f"{val}:Q", scale=alt.Scale(range=["#cce3fd", "#0e3d7e"]), legend=None),
+        color=alt.Color(f"{val}:Q", scale=alt.Scale(range=["#EAF0F8", "#0B3D91"]), legend=None),
         tooltip=[alt.Tooltip(f"{x}:N"), alt.Tooltip(f"{y}:N"), alt.Tooltip(f"{val}:Q", format=fmt),
                  alt.Tooltip(f"{texte}:N", title="Détail")])
     lab = base.mark_text(fontSize=12, lineBreak="\n").encode(
@@ -290,7 +290,7 @@ def histogramme(valeurs: pd.Series, titre: str, cle: str, unite: str = "", pas: 
         return
     d = pd.DataFrame({"v": v})
     binning = alt.Bin(step=pas) if pas else alt.Bin(maxbins=25)
-    h = alt.Chart(d).mark_bar(color=BLEU, cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
+    h = alt.Chart(d).mark_bar(color=BLEU, cornerRadiusTopLeft=1, cornerRadiusTopRight=1).encode(
         x=alt.X("v:Q", bin=binning, title=unite or None),
         y=alt.Y("count():Q", title="Nombre", axis=alt.Axis(tickMinStep=1)),
         tooltip=[alt.Tooltip("v:Q", bin=binning, title=unite or "Classe"), alt.Tooltip("count():Q", title="Nombre")])
@@ -311,7 +311,7 @@ def benford(df: pd.DataFrame, titre: str, cle: str):
     base = alt.Chart(d).encode(x=alt.X("Chiffre:N", title="Premier chiffre du montant", axis=alt.Axis(labelAngle=0)))
     tip = [alt.Tooltip("Chiffre:N"), alt.Tooltip("observe:Q", title="Observé", format=".1%"),
            alt.Tooltip("attendu:Q", title="Benford", format=".1%"), alt.Tooltip("n:Q", title="Montants")]
-    barres_ = base.mark_bar(color=BLEU, cornerRadiusTopLeft=3, cornerRadiusTopRight=3).encode(
+    barres_ = base.mark_bar(color=BLEU, cornerRadiusTopLeft=1, cornerRadiusTopRight=1).encode(
         y=alt.Y("observe:Q", title="Fréquence", axis=alt.Axis(format="%")), tooltip=tip)
     theo = base.mark_line(color=SERIES[1], strokeWidth=2, point=alt.OverlayMarkDef(color=SERIES[1], size=60)).encode(
         y="attendu:Q", tooltip=tip)
@@ -365,7 +365,8 @@ def indice(df: pd.DataFrame, x: str, y: str, titre: str, cle: str, titre_y: str 
 # --------------------------------------------------------------------------- tableaux de bord
 def section(titre: str, aide: str = ""):
     """Titre de section d'un tableau de bord."""
-    st.markdown(f'<div class="pwc-section">{titre}</div>', unsafe_allow_html=True)
+    import theme
+    st.markdown(f'<div class="pwc-section">{theme.conv(titre, False)}</div>', unsafe_allow_html=True)
     if aide:
         st.caption(aide)
 

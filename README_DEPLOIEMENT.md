@@ -1,4 +1,4 @@
-# DA Chantier PWC — mise en ligne (environ 30 minutes)
+# PWC Opérations (ex-« DA Chantier PWC ») — déploiement
 
 Application web Python (Streamlit) : saisie des DA depuis le téléphone, fiche PDF au format
 SC/ADM/LOG/QHSE/TECH-PWC-ExB-01, validation Direction / Achats, archivage dans le Google Sheet
@@ -528,3 +528,13 @@ Principe : on travaille sur fiches (papier ou Excel) dans la journée, et on imp
 - Le chef de chantier fait le rapport du jour en conversation avec l'IA : elle pose les questions une par une (météo, personnel, sous-traitants, engins et compteurs, gasoil, travaux et quantités, matériaux, problèmes, sécurité, programme du lendemain), rattache les travaux au DQE et les engins au parc, redemande ce qui est flou, puis récapitule. Panneau « Ce qui est déjà rempli » en direct.
 - « Terminer et vérifier » ouvre le rapport du jour habituel (vérification ligne à ligne), puis l'enregistrement met à jour attachements, journal, Logistique et tableaux de bord. La conversation est gardée dans JOURNAL_CHANTIER (colonne « Rapport oral »).
 - Voix : sans réglage, micro 🎤 du clavier du téléphone (dictée). Avec la section `[transcription]` des secrets (Groq, OpenAI ou Mistral), un bouton micro apparaît dans l'app (`voix.py`). Les questions de l'IA peuvent être lues à voix haute (synthèse vocale du navigateur).
+
+## Mise à jour — thème « Plan d'ingénieur » (theme.py, .streamlit/config.toml, static/)
+
+- Identité : bandeau bleu nuit, bleu de plan pour la structure, orange PWC réservé au bouton principal et aux alertes, angles nets (3 px), filets fins, aucune ombre.
+- Typographie : IBM Plex Sans (texte) et IBM Plex Mono (chiffres, codes, étiquettes en petites capitales). Les polices sont servies par l'app (dossier `static/`, `enableStaticServing = true`) : aucun appel à Google Fonts.
+- Icônes : tous les émojis des menus, onglets, boutons, titres et messages sont affichés en icônes Material au trait (conversion à l'affichage dans `theme.py` ; les valeurs internes ne changent pas). Les pastilles d'état deviennent des points de couleur.
+- Messages discrets (filet coloré à gauche), indicateurs en police technique, titres de section en étiquette, graphiques et exports Excel à la palette du plan. Les PDF officiels (DA, BC, fiches) restent en noir sur blanc (impression).
+- Quadrillage de plan sur la connexion et l'accueil uniquement.
+- **Plan de nuit** : version sombre. Elle s'active seule si le téléphone ou le PC est en mode sombre ; chacun peut choisir dans le menu ⋮ (en haut à droite) › Settings › thème « Light » ou « Dark ».
+- Le dossier `static/` et `.streamlit/config.toml` doivent être poussés sur GitHub avec le reste.

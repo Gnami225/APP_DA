@@ -890,7 +890,7 @@ def build_transfert_pdf(info: dict, lignes: list[dict], param: dict) -> bytes:
     sig.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.5, GRID)]))
     els += [Spacer(1, 5 * mm), KeepTogether(sig),
             Spacer(1, 2 * mm), _p(f"Édité le {as_text(info.get('edite_le'))} — document généré par l'application "
-                                  "DA Chantier PWC.", "bc_l")]
+                                  "PWC Opérations.", "bc_l")]
     doc.build(els, onFirstPage=_pied_pwc(societe, numero), onLaterPages=_pied_pwc(societe, numero))
     return buf.getvalue()
 

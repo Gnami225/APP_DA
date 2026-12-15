@@ -1,4 +1,4 @@
-"""DA Chantier PWC — saisie, impression, validation et archivage des demandes d'achat.
+"""PWC Opérations — achats, stocks, logistique, flotte et travaux (né de l'app des demandes d'achat).
 
 Lancer en local :   streamlit run app.py
 Données : Google Sheet (si les secrets sont configurés) sinon fichier Excel local data/PWC_DA_local.xlsx
@@ -29,8 +29,8 @@ def _demenagement():
     except Exception:  # noqa: BLE001 — pas de secrets : adresse par défaut
         url = ""
     url = url or "https://da-chantier-pwc.onrender.com"
-    st.set_page_config(page_title="DA Chantier PWC — nouvelle adresse", page_icon="📋")
-    st.markdown("## 📋 DA Chantier PWC")
+    st.set_page_config(page_title="PWC Opérations — nouvelle adresse", page_icon="📋")
+    st.markdown("## PWC Opérations")
     st.error("**L'application a déménagé.** Cette adresse n'est plus utilisée : les données et toutes les "
              "nouveautés sont sur la nouvelle adresse.")
     st.link_button("➡️ Ouvrir la nouvelle adresse", url, type="primary")
@@ -65,81 +65,12 @@ LOGO = find_logo()
 _u = st.session_state.get("user") or {}
 LARGE = {"Admin", "Acheteur", "Direction", "Logistique", "Conducteur de travaux", "Directeur technique",
          "Magasinier"}  # rôles qui travaillent sur des tableaux : page large
-st.set_page_config(page_title="DA Chantier PWC", page_icon=str(LOGO) if LOGO else "📋",
+st.set_page_config(page_title="PWC Opérations", page_icon=str(LOGO) if LOGO else "📋",
                    layout="wide" if _u.get("Rôle") in LARGE else "centered")
 ORANGE = "#F29200"
-st.markdown(f"""<style>
-div.block-container{{padding-top:3.2rem;padding-bottom:3rem}}
-.stButton>button,.stDownloadButton>button{{width:100%;min-height:2.8rem;font-weight:600}}
-.pwc-bar{{display:flex;align-items:center;justify-content:space-between;gap:.8rem;
-  border-bottom:3px solid {ORANGE};padding:.2rem 0 .6rem;margin-bottom:.6rem}}
-.pwc-bar .t{{font-size:1.15rem;font-weight:700;letter-spacing:.02em}}
-.pwc-bar .t span{{color:{ORANGE}}}
-.pwc-bar .u{{font-size:.85rem;opacity:.8;text-align:right}}
-.pwc-badge{{display:inline-block;padding:.05rem .5rem;border-radius:1rem;font-size:.75rem;font-weight:700;
-  background:{ORANGE};color:#141414;margin-left:.3rem}}
-div[data-baseweb="tab-list"] button[aria-selected="true"] p{{color:{ORANGE};font-weight:700}}
-div[data-testid="stMetricValue"]{{color:{ORANGE}}}
-[data-testid="stMarkdownContainer"] h5{{color:#191919;font-size:1rem;font-weight:700;letter-spacing:.01em;
-  margin-bottom:.1rem}}
-/* présentation « premium » : cartes des graphiques et des indicateurs */
-div[class*="st-key-carte-"]{{border-radius:14px!important;border:1px solid #ecebe6!important;
-  box-shadow:0 1px 2px rgba(20,20,20,.04),0 6px 18px rgba(20,20,20,.05);padding:.35rem .6rem .2rem;
-  background:var(--background-color, #fff)}}
-div[data-testid="stMetric"]{{border-radius:14px;box-shadow:0 1px 2px rgba(20,20,20,.04),0 6px 18px rgba(20,20,20,.05);
-  border:1px solid #ecebe6;border-left:4px solid {ORANGE}!important;padding:.6rem .9rem .55rem 1rem!important;
-  background:var(--background-color, #fff)}}
-.pwc-etapes{{background:#fff8f2;border:1px solid #fde0cc;border-radius:12px;padding:.6rem .9rem;margin:.2rem 0 .8rem;
-  font-size:.9rem;color:#3d3d3a}}
-div[data-testid="stExpander"] details{{border-radius:12px}}
-.pwc-engin{{line-height:1.25;font-size:.92rem}}
-.st-key-afaire{{gap:.45rem;flex-wrap:wrap;margin:-.2rem 0 .3rem}}
-.pwc-hello{{margin:.2rem 0 1rem}} .pwc-hello .h{{font-size:1.55rem;font-weight:800;color:#1d1d1b}}
-.pwc-hello .d{{color:#8a8a85;font-size:.9rem;margin-top:.1rem}}
-div[class*="st-key-module-"]{{border-radius:16px!important;transition:box-shadow .15s,transform .15s;
-background:#fff}}
-div[class*="st-key-module-"]:hover{{box-shadow:0 6px 22px rgba(0,0,0,.08);transform:translateY(-2px)}}
-.pwc-mod{{min-height:118px}} .pwc-mod .i{{font-size:2rem;line-height:1}}
-.pwc-mod .t{{font-weight:800;font-size:1.08rem;margin:.45rem 0 .2rem;display:flex;align-items:center;gap:.5rem;
-flex-wrap:wrap}} .pwc-mod .s{{color:#6f6f6a;font-size:.86rem;line-height:1.35}}
-.pwc-mbadge{{background:{ORANGE};color:#fff;border-radius:1rem;padding:.05rem .55rem;font-size:.72rem;font-weight:700}}
-.pwc-modtitre{{font-weight:800;font-size:1.15rem}}
-button:is([data-testid^="stBaseButton-pills"],[data-variant="pills"]){{border-radius:6px!important}}
-.st-key-nav-barre .pwc-modtitre{{margin:0;line-height:1.2}}
-/* ---- barre de navigation des modules : onglets plats, soulignement animé ---- */
-.st-key-nav-barre{{background:#fff;border:1px solid #ecebe6;border-radius:8px;padding:.3rem .45rem!important;
-  box-shadow:0 1px 2px rgba(20,20,20,.04);margin-bottom:.35rem}}
-.st-key-nav-module div{{flex-wrap:wrap!important;overflow:visible!important;gap:.1rem!important}}
-.st-key-nav-module button{{position:relative;border:0!important;border-radius:6px!important;background:transparent!important;
-  box-shadow:none!important;padding:.42rem .7rem .5rem!important;min-height:0!important;color:#55554f!important;
-  font-weight:600;letter-spacing:.005em}}
-.st-key-nav-module button p{{font-size:.86rem!important;font-weight:600!important;color:inherit!important}}
-.st-key-nav-module button::after{{content:"";position:absolute;left:.7rem;right:.7rem;bottom:.12rem;height:2px;
-  border-radius:2px;background:{ORANGE};transform:scaleX(0);transform-origin:center;opacity:0}}
-.st-key-nav-module button:hover{{background:#f6f5f1!important;color:#141414!important}}
-.st-key-nav-module button:hover::after{{transform:scaleX(.35);opacity:.35}}
-.st-key-nav-module button:is([data-testid="stBaseButton-pillsActive"],[aria-checked="true"],[data-selected="true"]){{color:{ORANGE}!important;background:#fff6ea!important}}
-.st-key-nav-module button:is([data-testid="stBaseButton-pillsActive"],[aria-checked="true"],[data-selected="true"]) p{{font-weight:750!important}}
-.st-key-nav-module button:is([data-testid="stBaseButton-pillsActive"],[aria-checked="true"],[data-selected="true"])::after{{transform:scaleX(1);opacity:1}}
-.st-key-nav-module button:focus-visible{{outline:2px solid {ORANGE}!important;outline-offset:1px}}
-.st-key-nav-accueil button{{border:0!important;border-right:1px solid #ecebe6!important;border-radius:6px 0 0 6px!important;
-  background:transparent!important;box-shadow:none!important;color:#141414!important;font-weight:700}}
-.st-key-nav-accueil button:hover{{background:#f6f5f1!important;color:{ORANGE}!important}}
-.st-key-carte-afaire{{background:#fff8f2;border-color:#f9c7a5!important}}
-.pwc-afaire{{font-size:.78rem;font-weight:700;color:#8a8a85;text-transform:uppercase;letter-spacing:.04em}}
-.st-key-afaire button{{background:#fff4ec!important;border:1px solid #f9c7a5!important;border-radius:1rem!important;
-padding:.15rem .75rem!important;min-height:0!important}}
-.st-key-afaire button p{{font-size:.85rem;font-weight:600;color:#a4440f}}
-.st-key-afaire button:hover{{background:#ffe6d4!important}}
-.pwc-engin span{{color:#8a8a85;font-size:.78rem}}
-.st-key-carte-saisie-rapide div[data-testid="stHorizontalBlock"]{{border-bottom:1px solid #f0efe9;padding:.15rem 0 .35rem}}
-.st-key-carte-saisie-rapide div[data-testid="stHorizontalBlock"]:last-child{{border-bottom:none}}
-div[data-testid="stDataFrame"], div[data-testid="stDataEditor"]{{border-radius:10px}}
-div[data-testid="stMetricLabel"] p{{font-size:.82rem;color:#666666;font-weight:600;text-transform:none}}
-div[data-testid="stMetricValue"]{{font-weight:700;letter-spacing:-.01em}}
-.pwc-section{{font-size:1.05rem;font-weight:800;color:#191919;margin:1.1rem 0 .35rem;padding-left:.6rem;
-  border-left:4px solid {ORANGE}}}
-</style>""", unsafe_allow_html=True)
+import theme  # noqa: E402  thème « Plan d'ingénieur » : couleurs, polices, icônes au trait (voir theme.py)
+theme.installer()
+theme.injecter()
 
 
 # --------------------------------------------------------------------------- données
@@ -589,8 +520,10 @@ def login():
     motion.socle()
     motion.connexion()
     if LOGO:
-        st.image(str(LOGO), width=150)
-    st.subheader("Demandes d'achat chantier")
+        st.image(str(LOGO), width=130)
+    st.markdown('<div class="pwc-grille"></div><div class="pwc-hello"><div class="d">Public Works Contractor · Abidjan'
+                '</div><div class="h">PWC Opérations</div><div class="d" style="margin-top:.35rem">Achats · Stocks · '
+                'Logistique · Flotte · Travaux</div></div>', unsafe_allow_html=True)
     users = load("UTILISATEURS")
     users = users.loc[users["Actif"].map(lambda v: as_text(v) == "" or is_true(v)).astype(bool)]
     noms = sorted(users["Nom"].map(as_text).loc[lambda s: s != ""].unique())
@@ -2543,17 +2476,18 @@ def _accueil(user: dict, onglets: dict, items: list[tuple]):
     mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
             "novembre", "décembre"]
     d = date.today()
-    st.markdown(f'<div class="pwc-hello"><div class="h">{salut} {prenom} 👋</div>'
-                f'<div class="d">{jours[d.weekday()].capitalize()} {d.day} {mois[d.month - 1]} {d.year}'
-                f' · {len(onglets)} module(s) à votre disposition</div></div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="pwc-grille"></div><div class="pwc-hello"><div class="d">{jours[d.weekday()]} {d.day} '
+                f'{mois[d.month - 1]} {d.year} · {len(onglets)} module(s)</div>'
+                f'<div class="h">{salut} {prenom}</div></div>', unsafe_allow_html=True)
     _recherche(user, onglets)
     if items:
         with st.container(border=True, key="carte-afaire"):
-            st.markdown("**🔔 Ce qui vous attend**")
+            st.markdown('<div class="pwc-afaire">Ce qui vous attend</div>', unsafe_allow_html=True)
             for i, (lib, onglet, etat) in enumerate(items):
                 c1, c2 = st.columns([5, 1.3], vertical_alignment="center")
                 c1.markdown(lib)
-                c2.button("Ouvrir →", key=f"acc-af-{i}", on_click=_ouvrir, args=(onglet, etat), width="stretch")
+                c2.button("Ouvrir", icon=":material/arrow_forward:", key=f"acc-af-{i}", on_click=_ouvrir,
+                          args=(onglet, etat), width="stretch")
     else:
         st.success("Rien en attente pour vous. 👍")
     par_module = {}
@@ -2567,10 +2501,13 @@ def _accueil(user: dict, onglets: dict, items: list[tuple]):
             ico, desc = MODULES.get(nom, ("📁", ""))
             with c.container(border=True, key=f"module-{k:02d}-{nom.replace(' ', '_')}"):  # n° = ordre d'apparition
                 badge = '<span class="pwc-mbadge">à traiter</span>' if nom in par_module else ""
-                st.markdown(f'<div class="pwc-mod"><div class="i">{ico}</div><div class="t">{nom}{badge}</div>'
-                            f'<div class="s">{desc}</div></div>', unsafe_allow_html=True)
-                st.button(f"Ouvrir {nom}", key=f"acc-mod-{nom}", on_click=_ouvrir, args=(nom,), width="stretch",
-                          type="primary" if nom in par_module else "secondary")
+                sym = theme.ICONES.get(ico.replace("\ufe0f", ""), "folder")
+                st.markdown(f'<div class="pwc-mod"><span class="n">M-{k + 1:02d}</span>'
+                            f'<div class="i{" a" if nom in par_module else ""}">{theme.icone(sym)}</div>'
+                            f'<div class="t">{nom}{badge}</div><div class="s">{desc}</div></div>',
+                            unsafe_allow_html=True)
+                st.button("Ouvrir", icon=":material/arrow_forward:", key=f"acc-mod-{nom}", on_click=_ouvrir,
+                          args=(nom,), width="stretch")
 
 
 def _navigation(onglets: dict, module: str):
@@ -2578,7 +2515,7 @@ def _navigation(onglets: dict, module: str):
     large = (st.session_state.get("user") or {}).get("Rôle") in LARGE
     barre = st.container(key="nav-barre")
     c0, c1 = barre.columns([1, 9] if large else [1.6, 8.4], vertical_alignment="center")  # page étroite : bouton lisible
-    c0.button("🏠 Accueil", key="nav-accueil", on_click=_ouvrir, args=(None,), width="stretch")
+    c0.button("Accueil", icon=":material/home:", key="nav-accueil", on_click=_ouvrir, args=(None,), width="stretch")
     noms = list(onglets)
     if len(noms) > 1:
         def changer():
@@ -2588,7 +2525,19 @@ def _navigation(onglets: dict, module: str):
                  format_func=lambda n: f"{MODULES.get(n, ('📁',))[0]} {n}", label_visibility="collapsed")
     else:
         ico = MODULES.get(module, ("📁",))[0]
-        c1.markdown(f'<div class="pwc-modtitre">{ico} {module}</div>', unsafe_allow_html=True)
+        c1.markdown(f'<div class="pwc-modtitre">{theme.icone(theme.ICONES.get(ico.replace(chr(0xFE0F), ""), "folder"))}'
+                    f' {module}</div>', unsafe_allow_html=True)
+
+
+@st.cache_resource
+def _logo_bandeau() -> str:
+    """Logo PWC du bandeau (sur un cartouche blanc, le logo ayant un fond clair)."""
+    if not LOGO:
+        return '<span class="lg">P</span>'
+    import base64
+    ext = Path(LOGO).suffix.lower().lstrip(".").replace("jpg", "jpeg") or "png"
+    b64 = base64.b64encode(Path(LOGO).read_bytes()).decode()
+    return f'<span class="lgi"><img src="data:image/{ext};base64,{b64}" alt="PWC"></span>'
 
 
 def main():
@@ -2603,13 +2552,16 @@ def main():
     user = st.session_state.user
     admin = user["Rôle"] in ROLES_ADMIN
     badge = f'<span class="pwc-badge">{user["Rôle"].upper()}</span>' if user["Rôle"] != "Demandeur" else ""
-    h1, h0, h2 = st.columns([5, 1, 1], vertical_alignment="center")
-    h1.markdown(f'<div class="pwc-bar"><div class="t">DA <span>Chantier</span> PWC</div>'
+    entete = st.container(key="entete")
+    h1, h0, h2 = entete.columns([6, .55, 1], vertical_alignment="center")
+    h1.markdown(f'<div class="pwc-bar"><div class="t">{_logo_bandeau()}PWC Opérations'
+                f'<span class="rev">RÉV. {date.today():%d/%m/%Y}</span></div>'
                 f'<div class="u">{user["Nom"]}{badge}</div></div>', unsafe_allow_html=True)
-    if h0.button("🔄", help="Actualiser les données (DA et BC saisis par les autres)"):
+    if h0.button("", icon=":material/sync:", help="Actualiser les données (DA et BC saisis par les autres)",
+                 key="entete-maj"):
         refresh(complet=True)
         st.rerun()
-    if h2.button("Quitter"):
+    if h2.button("Quitter", icon=":material/logout:", key="entete-quitter"):
         st.session_state.clear()
         st.query_params.clear()
         st.rerun()

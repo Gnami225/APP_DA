@@ -8,9 +8,9 @@ import io
 
 import pandas as pd
 
-SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"]
-AUTRES = "#a3a29c"
-TEXTE, TEXTE_2, GRILLE = "#191919", "#666666", "#e6e5e1"
+SERIES = ["#0B3D91", "#F29200", "#4F9BD9", "#178060", "#A35A00", "#8FA9D6", "#B42318"]  # thème « plan »
+AUTRES = "#B8C4D3"
+TEXTE, TEXTE_2, GRILLE = "#5A7090", "#7C8DA8", "#D9E2EE"  # lisibles en clair et en Plan de nuit
 
 
 def fr(v, dec: int = 0) -> str:
@@ -182,7 +182,7 @@ def excel(feuilles: list[dict]) -> bytes:
                                                                        else v) for v in r])
         for c in ws[1]:
             c.font = Font(bold=True, color="FFFFFF")
-            c.fill = PatternFill("solid", fgColor="191919")
+            c.fill = PatternFill("solid", fgColor="0B2545")
             c.alignment = Alignment(wrap_text=True, vertical="center")
         for i, col in enumerate(df.columns, 1):
             w = max([len(str(col))] + [len(str(v)) for v in df[col].head(200)])

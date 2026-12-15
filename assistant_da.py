@@ -84,7 +84,7 @@ def situation(ctx, user, nb_a_valider: int = 0) -> list[str]:
     return out
 
 
-GUIDE = """Règles de l'application DA Chantier PWC :
+GUIDE = """Règles de l'application PWC Opérations :
 - Une DA = un chantier, un service demandeur, une priorité (Normale, Urgente, Critique), une date de besoin
   facultative, et des articles (désignation + référence du catalogue, colisage, quantité, code parc de l'engin
   facultatif, usage obligatoire).

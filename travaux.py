@@ -815,7 +815,8 @@ def vue_ensemble(ctx, chs: list[str]):
         dern = a["d"].dropna().max() if len(a) else None
         jr = jr7.loc[jr7["Code"] == c] if len(jr7) else jr7
         lignes.append({"Chantier": noms.get(c, c), "Marché HT": av["Montant HT"].sum(),
-                       "Exécuté HT": av["Exécuté HT"].sum(), "Avancement": taux(av), "Prévu": p,
+                       "Exécuté HT": av["Exécuté HT"].sum(), "Avancement": taux(av),
+                       "Prévu": p if p is not None else float("nan"),
                        "À valider": int((a["Statut"].map(as_text) == "Saisi").sum()),
                        "Dernier attachement": fmt_date(dern) if dern else "",
                        "Dernier journal": fmt_date(jr["Dernier journal"].iloc[0]) if len(jr) else "",
@@ -824,16 +825,16 @@ def vue_ensemble(ctx, chs: list[str]):
                        "Gasoil 7 j (L)": jr["Gasoil consommé (L)"].iloc[0] if len(jr) else None})
     t = pd.DataFrame(lignes)
     tot = t["Marché HT"].sum()
+    prevu_txt = t["Prévu"].map(lambda x: f"{x * 100:.0f} %" if pd.notna(x) else "—")
     graphs.kpis([{"label": "Chantiers suivis", "valeur": str(len(t))},
                  {"label": "Portefeuille HT", "valeur": f"{fmt_montant(tot)} F"},
                  {"label": "Exécuté HT", "valeur": f"{fmt_montant(t['Exécuté HT'].sum())} F"},
                  {"label": "Avancement global", "valeur": _pct(t["Exécuté HT"].sum() / tot if tot else 0),
                   "aide": "Pondéré par le montant des marchés"}], par_ligne=4)
     graphs.jauge_barres(t, "Chantier", "Avancement", "Avancement par chantier", "trv-ens")
-    st.dataframe(t, hide_index=True, width="stretch",
+    st.dataframe(t.assign(Prévu=prevu_txt), hide_index=True, width="stretch",
                  column_config={"Avancement": st.column_config.ProgressColumn(format="percent", min_value=0,
                                                                               max_value=1),
-                                "Prévu": st.column_config.NumberColumn(format="percent"),
                                 "Marché HT": st.column_config.NumberColumn(format="localized"),
                                 "Exécuté HT": st.column_config.NumberColumn(format="localized"),
                                 "Gasoil 7 j (L)": st.column_config.NumberColumn(format="localized")})

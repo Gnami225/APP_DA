@@ -22,19 +22,15 @@ div[data-testid="stElementContainer"]:has(.pwc-invisible){{display:none!importan
 /* micro-interactions : survol et pression */
 .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{{
   transition:transform .12s {EASE},box-shadow .18s {EASE},background-color .18s,border-color .18s}}
-.stButton>button:hover,.stDownloadButton>button:hover,.stFormSubmitButton>button:hover{{
-  box-shadow:0 3px 10px rgba(242,146,0,.18);border-color:{ORANGE}}}
-.stButton>button:active,.stDownloadButton>button:active,.stFormSubmitButton>button:active{{transform:scale(.97)}}
-div[class*="st-key-module-"]{{transition:box-shadow .22s {EASE},transform .22s {EASE},border-color .22s!important}}
-div[class*="st-key-module-"]:hover{{transform:translateY(-3px);border-color:{ORANGE}!important;
-  box-shadow:0 10px 28px rgba(20,20,20,.09),0 2px 6px rgba(242,146,0,.12)}}
-div[class*="st-key-module-"] .pwc-mod .i{{display:inline-block;transition:transform .25s {EASE}}}
-div[class*="st-key-module-"]:hover .pwc-mod .i{{transform:scale(1.12) rotate(-4deg)}}
-div[data-testid="stMetric"]{{transition:transform .2s {EASE},box-shadow .2s {EASE}}}
-div[data-testid="stMetric"]:hover{{transform:translateY(-2px);box-shadow:0 8px 22px rgba(20,20,20,.08)}}
+.stButton>button:active,.stDownloadButton>button:active,.stFormSubmitButton>button:active{{transform:scale(.985)}}
+div[class*="st-key-module-"]{{transition:border-color .22s {EASE}!important}}
+div[class*="st-key-module-"] .pwc-mod .i{{display:inline-block;transition:transform .3s {EASE}}}
+div[class*="st-key-module-"]:hover .pwc-mod .i{{transform:translateX(2px)}}
+div[data-testid="stMetric"]{{transition:border-color .2s {EASE}}}
+div[data-testid="stMetric"]:hover{{border-color:var(--pwc-bleu,#0B3D91)!important}}
 .st-key-nav-module button{{transition:background-color .22s {EASE},color .22s {EASE}}}
 .st-key-nav-module button::after{{transition:transform .32s {EASE},opacity .25s {EASE}}}
-.st-key-nav-module button:active{{background:#f0eee8!important}}
+.st-key-nav-module button:active{{background:var(--pwc-teinte,#EAF0F8)!important}}
 .st-key-nav-accueil button{{transition:background-color .2s {EASE},color .2s}}
 input:focus,textarea:focus{{transition:box-shadow .2s}}
 /* confirmations : la coche « surgit », le bandeau glisse en place */
@@ -47,12 +43,13 @@ div[data-testid="stAlertContentSuccess"] svg{{animation:pwc-coche .5s {EASE} .1s
 div[data-testid="stAlertContentError"],div[data-testid="stAlertContentWarning"]{{animation:pwc-glisse .3s {EASE} both}}
 div[data-testid="stToast"]{{animation:pwc-glisse .3s {EASE} both}}
 /* le badge « à traiter » pulse deux fois puis se calme */
-@keyframes pwc-pulse{{0%{{box-shadow:0 0 0 0 rgba(242,146,0,.55)}}100%{{box-shadow:0 0 0 9px rgba(242,146,0,0)}}}}
+@keyframes pwc-pulse{{0%{{box-shadow:0 0 0 0 rgba(242,146,0,.45)}}100%{{box-shadow:0 0 0 6px rgba(242,146,0,0)}}}}
 .pwc-mbadge{{animation:pwc-pulse 1.2s ease-out .6s 2}}
 /* chargement : squelette scintillant à la place du rond qui tourne */
 @keyframes pwc-scintille{{0%{{background-position:-300px 0}}100%{{background-position:300px 0}}}}
-div[data-testid="stSpinner"]>div{{border-radius:10px;padding:.5rem .8rem;color:#8a8a85;
-  background:linear-gradient(90deg,#f4f3ef 0,#fbfaf7 40%,#f4f3ef 80%);background-size:600px 100%;
+div[data-testid="stSpinner"]>div{{border-radius:2px;padding:.5rem .8rem;color:var(--pwc-mu,#5A7090);
+  background:linear-gradient(90deg,var(--pwc-teinte,#EAF0F8) 0,var(--pwc-carte,#fff) 40%,var(--pwc-teinte,#EAF0F8) 80%);
+  background-size:600px 100%;
   animation:pwc-scintille 1.3s linear infinite}}
 /* recalcul : la page n'est plus grisée d'un coup. Si le recalcul dure, l'ancien contenu s'estompe légèrement
    après 0,45 s ; une fine barre orange court en haut de l'écran. Un clic rapide ne montre donc rien. */
@@ -189,8 +186,7 @@ div[data-testid="stElementContainer"]:has(.pwc-invisible){{display:none!importan
 @keyframes pwc-entre{{from{{opacity:0;transform:translateY(12px)}}to{{opacity:1;transform:none}}}}
 div[data-testid="stImage"] img{{animation:pwc-logo .8s {EASE} both}}
 div[data-testid="stHeading"]{{animation:pwc-entre .55s {EASE} .25s both}}
-div[data-testid="stForm"]{{animation:pwc-entre .6s {EASE} .4s both;border-radius:16px;
-  box-shadow:0 10px 34px rgba(20,20,20,.07)}}
+div[data-testid="stForm"]{{animation:pwc-entre .6s {EASE} .4s both;border-radius:3px;background:var(--pwc-carte,#fff)}}
 @media (prefers-reduced-motion: reduce){{*{{animation:none!important}}}}
 </style><span class="pwc-invisible"></span>"""
 

@@ -841,7 +841,7 @@ def envoyer_alerte(ctx, horizon: int | None = None, smtp: dict | None = None) ->
                      + ("" if pd.isna(r["Jours"]) else f" ({int(r['Jours'])} j)"))
     if len(a) > 60:
         corps.append(f"… et {len(a) - 60} autre(s) : voir le PDF joint.")
-    corps += ["", "Détail et renouvellements : application DA Chantier PWC › Logistique › 🛡️ Pièces administratives."]
+    corps += ["", "Détail et renouvellements : application PWC Opérations › Logistique › 🛡️ Pièces administratives."]
     try:
         ok = send_email(smtp, dest, f"[PWC Flotte] {len(exp)} pièce(s) expirée(s), {len(a) - len(exp)} à renouveler",
                         "\n".join(corps), pdf_bytes=pdf(ctx, horizon), pdf_name=f"pieces_flotte_{date.today()}.pdf")
