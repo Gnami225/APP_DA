@@ -2333,6 +2333,15 @@ def _a_faire(user: dict, ctx, onglets: dict) -> list[tuple]:
                         "Logistique", {"log-vue": "🛡️ Pièces administratives", "pc-vue": "alertes"}))
             except Exception:  # noqa: BLE001
                 pass
+            try:  # véhicules sortis et pas encore rentrés (fiches de sortie importées)
+                import remontees
+                em = remontees.en_mission(ctx)
+                vieux = em.loc[em["ds"] < pd.Timestamp(date.today())] if len(em) else em
+                if len(vieux):
+                    items.append((f"🚐 {len(vieux)} véhicule(s) non rentré(s) depuis hier ou plus", "Logistique",
+                                  {"log-vue": "🚐 Sorties véhicules", "sv-vue": f"🚦 En mission ({len(em)})"}))
+            except Exception:  # noqa: BLE001
+                pass
         if "Stocks" in onglets or "Magasin" in onglets:
             import stock_pilotage as SP
             mag = as_text(user.get("Chantier")) if "Magasin" in onglets else None
@@ -2349,6 +2358,13 @@ def _a_faire(user: dict, ctx, onglets: dict) -> list[tuple]:
             n = travaux.nb_a_valider(ctx)
             if n:
                 items.append((f"🏗️ {n} attachement(s) à valider", "Travaux", {}))
+            if role in ("Conducteur de travaux", "Directeur technique"):
+                import remontees
+                manq = remontees.journaux_manquants(ctx, travaux.chantiers_accessibles(ctx))
+                if manq:
+                    noms_ch = ctx.refs()["chantiers"]
+                    items.append((f"📓 Journal d'hier manquant : {', '.join(noms_ch.get(c, c) for c in manq[:3])}"
+                                  + (f" (+{len(manq) - 3})" if len(manq) > 3 else ""), "Travaux", {}))
         if role == "Admin":
             n = catalogage.nb_a_analyser(ctx)
             if n:

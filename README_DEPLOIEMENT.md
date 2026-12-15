@@ -500,3 +500,31 @@ Nouveaux onglets de base (créés automatiquement) : MARCHES, DQE, ATTACHEMENTS,
 - Chiffres clés : défilent à l'arrivée, puis de l'ancienne à la nouvelle valeur quand un filtre les change.
 - Nouveaux blocs en fondu court ; listes déroulantes, menus et fenêtres qui s'ouvrent en douceur ; encadrés dépliables et barres de progression animés.
 - Toujours coupé si le téléphone demande moins d'animations, ou via Administration › Paramètres « Interface : animations » = Non.
+
+## Mise à jour — fiches de terrain (journal de chantier, sorties de véhicules)
+
+Principe : on travaille sur fiches (papier ou Excel) dans la journée, et on importe le soir.
+
+- **Journal de chantier** (`modeles_fiches.journal_xlsx`) : 3 pages A4 paysage — données du jour, personnel (présence, heures), sous-traitants, engins et carburant (compteurs, gasoil servi, conso réelle contrôlée par rapport à la norme, voyages, volume), stock de gasoil, matériaux, situation des travaux (n° de prix DQE, réalisé du jour, cumul, %), programme J+1, problèmes, sécurité, observations, visas.
+  - Téléchargeable dans Travaux › 📝 Saisie du jour › 📥 Importer : pré-rempli avec les engins du chantier, les tâches en cours du DQE et le personnel du dernier journal.
+  - Import du soir : modèle Excel lu directement (sans IA) ; photo / PDF / Word / ancien Excel lu par l'IA. Travaux rattachés au DQE, engins enregistrés dans Logistique (LOG_JOURNAL), journal complet dans JOURNAL_CHANTIER (nouvelles colonnes).
+  - Travaux › 📑 Rapport de chantier : gasoil, terre transportée, ratio L/m³, problèmes, programme, et **🤖 Analyse de l'évolution** (reprise dans le PDF).
+- **Fiche de sortie véhicule** (`modeles_fiches.sortie_xlsx`) : fiche A4 + « Registre du soir ».
+  - Logistique › 🚐 Sorties véhicules : import (photo de la fiche lue par l'IA, ou Excel), véhicules en mission, registre, analyse, fiche vierge.
+  - Une fiche qui revient avec le retour complète la sortie existante. Contrôles : retour manquant, km incohérents, km non justifiés depuis le dernier retour, conso au-dessus de la norme, visas, doublons.
+  - Nouvelle table **SORTIES_VEHICULES** (créée automatiquement).
+
+## Mise à jour — remontée des imports du soir dans les tableaux de bord (remontees.py)
+
+- **Travaux › 📊 Avancement** : bloc « Journal de chantier — 7 derniers jours » (journaux reçus / jours ouvrés, effectif, gasoil, ratio L/m³, intempéries, incidents, problèmes, programme du lendemain). Vue d'ensemble : dernier journal, journaux, effectif et gasoil sur 7 jours par chantier.
+- **Logistique › 📊 Tableau de bord** : bloc « Sorties de véhicules » (sorties, km, carburant, véhicules en mission, alertes, visas) ; feuilles Sorties véhicules et Gasoil des chantiers dans l'export Excel. Les engins des journaux y figuraient déjà (activité, carburant, facturation).
+- **Logistique › ⛽ Carburant** : bloc « Gasoil des chantiers » (consommé, stock des cuves, écart de jauge, ratio L/m³).
+- **Logistique › 🚜 Flotte** : un véhicule sorti et pas encore rentré apparaît « 🚐 En mission depuis le … ».
+- **Supply chain** : blocs Journaux de chantier et Sorties de véhicules sur la période et les chantiers choisis.
+- **Bandeau « À faire »** : véhicules non rentrés depuis la veille (Logistique) ; journal de la veille manquant (conducteur de travaux, directeur technique).
+
+## Mise à jour — rapport oral (Travaux › 📝 Saisie du jour › 🎙️ Rapport oral)
+
+- Le chef de chantier fait le rapport du jour en conversation avec l'IA : elle pose les questions une par une (météo, personnel, sous-traitants, engins et compteurs, gasoil, travaux et quantités, matériaux, problèmes, sécurité, programme du lendemain), rattache les travaux au DQE et les engins au parc, redemande ce qui est flou, puis récapitule. Panneau « Ce qui est déjà rempli » en direct.
+- « Terminer et vérifier » ouvre le rapport du jour habituel (vérification ligne à ligne), puis l'enregistrement met à jour attachements, journal, Logistique et tableaux de bord. La conversation est gardée dans JOURNAL_CHANTIER (colonne « Rapport oral »).
+- Voix : sans réglage, micro 🎤 du clavier du téléphone (dictée). Avec la section `[transcription]` des secrets (Groq, OpenAI ou Mistral), un bouton micro apparaît dans l'app (`voix.py`). Les questions de l'IA peuvent être lues à voix haute (synthèse vocale du navigateur).

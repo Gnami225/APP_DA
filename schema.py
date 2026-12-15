@@ -79,7 +79,10 @@ TABLES = {
     # journal de chantier quotidien (saisi ou importé et lu par l'IA) : conditions du jour, moyens, faits marquants
     "JOURNAL_CHANTIER": ["ID_Journal", "Chantier", "Date", "Météo", "Effectif", "Encadrement", "Matériel",
                          "Travaux", "Incidents", "Observations", "Source", "Fichier", "Lien", "Saisi par",
-                         "Créé le"],
+                         "Créé le", "Rédacteur", "Heure début", "Heure fin", "Heures perdues", "Personnel",
+                         "Sous-traitants", "Heures travaillées", "Gasoil consommé (L)", "Stock gasoil (L)",
+                         "Écart gasoil (L)", "Volume transporté (m3)", "Ratio gasoil (L/m3)", "Matériaux",
+                         "Programme J+1", "Problèmes", "Sécurité", "Analyse IA", "Rapport oral"],
     "SITUATIONS": ["ID_Situation", "Chantier", "N° situation", "Période du", "Période au", "Cumul HT",
                    "Précédent HT", "Montant période HT", "Retenue garantie", "Remboursement avance",
                    "Net HT", "TVA", "Net TTC", "Avancement %", "Établie le", "Établie par", "Statut"],
@@ -129,6 +132,12 @@ TABLES = {
                     "Observations", "Alertes", "Source", "Saisi par", "Créé le", "Modifié le"],
     "LOG_ETATS": ["N° état", "Date état", "Chantier imputé", "Période du", "Période au", "Nb prestations",
                   "Montant (F)", "Établi par", "Statut", "Observations", "Créé le"],
+    "SORTIES_VEHICULES": ["ID_Sortie", "N° fiche", "Date sortie", "Heure sortie", "Code_Parc", "Immatriculation",
+                          "Type", "Chauffeur", "Service", "Objet", "Itinéraire", "Chantier", "Km départ", "Km retour",
+                          "Km parcourus", "Km prévus", "Carburant servi (L)", "Carburant estimé (L)", "Date retour",
+                          "Heure retour", "Statut", "Responsable sécurité", "Visa parc auto", "Visa logistique",
+                          "Visa supply chain", "État retour", "Observations", "Alertes", "Source", "Fichier",
+                          "ID_Document", "Saisi par", "Créé le", "Modifié le"],
     "LOG_RAPPORTS": ["ID_Rapport", "Date", "Chantiers", "Compte rendu", "Notes du gestionnaire", "Données",
                      "Établi par", "Créé le", "ID Drive"],
 }
@@ -160,7 +169,7 @@ ROLES_LOG = {"Logistique", "Admin"}
 ROLES_LOG_SAISIE = ROLES_LOG | {"Pointeur"}
 ROLES_LOG_VUE = ROLES_LOG_SAISIE | {"Direction"}
 ROLES_PIECES_EDIT = ROLES_LOG  # pièces administratives : Logistique et Admin modifient, la Direction consulte
-TABLES_A_LA_DEMANDE = ("LOG_JOURNAL", "LOG_ETATS", "LOG_RAPPORTS")
+TABLES_A_LA_DEMANDE = ("LOG_JOURNAL", "LOG_ETATS", "LOG_RAPPORTS", "SORTIES_VEHICULES")
 # suivi des travaux : réservé aux conducteurs de travaux (leur(s) chantier(s)), au directeur technique et aux
 # administrateurs (tous les chantiers)
 ROLES_TRAVAUX_SAISIE = {"Conducteur de travaux", "Directeur technique", "Admin"}

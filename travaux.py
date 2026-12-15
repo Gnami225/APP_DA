@@ -378,6 +378,9 @@ def onglet_travaux(ctx):
                                                                                   noms.get(c, c)))
     if st.session_state.get("trv-msg"):
         st.success(st.session_state.pop("trv-msg"))
+    if st.session_state.get("trv-msg-log"):
+        m = st.session_state.pop("trv-msg-log")
+        (st.warning if m.startswith("⚠️") else st.info)(("🚜 " if not m.startswith("⚠️") else "") + m)
     ch = st.selectbox("Chantier", options, key="trv-ch",
                       format_func=lambda c: "🏗️ Vue d'ensemble de tous les chantiers" if c == "__tous__" else
                       (f"{noms.get(c, c)}" + ("" if c in avec_dqe else "  (DQE à importer)")),
@@ -788,6 +791,9 @@ def _exports_avancement(ctx, ch, nom_ch, m, av, sec, a, d, plan, t_val, t_prov, 
                        mime="application/pdf", key=f"trv-pdf-{ch}", width="stretch")
     c2.download_button("📊 Avancement détaillé (Excel)", xls_, file_name=f"avancement_{ch}_{date.today():%Y%m%d}.xlsx",
                        key=f"trv-xls-{ch}", width="stretch")
+    import remontees
+    remontees.section_journaux(ctx, date.today() - timedelta(days=6), date.today(), [ch], f"trv-jr-{ch}",
+                               "📓 Journal de chantier — 7 derniers jours")
 
 
 # ---------------------------------------------------------------------------- vue d'ensemble
@@ -798,6 +804,8 @@ def vue_ensemble(ctx, chs: list[str]):
         return
     lignes = []
     a_all = attachements(ctx)
+    import remontees
+    jr7 = remontees.par_chantier(ctx, date.today() - timedelta(days=6), date.today(), chs)
     for c in chs:
         m = marche(ctx, c)
         a = a_all.loc[a_all["Chantier"].map(as_text) == c]
@@ -805,10 +813,15 @@ def vue_ensemble(ctx, chs: list[str]):
         av = av.loc[av["Montant HT"] > 0]
         p = prevu(av, planning(m), date.today())
         dern = a["d"].dropna().max() if len(a) else None
+        jr = jr7.loc[jr7["Code"] == c] if len(jr7) else jr7
         lignes.append({"Chantier": noms.get(c, c), "Marché HT": av["Montant HT"].sum(),
                        "Exécuté HT": av["Exécuté HT"].sum(), "Avancement": taux(av), "Prévu": p,
                        "À valider": int((a["Statut"].map(as_text) == "Saisi").sum()),
-                       "Dernier attachement": fmt_date(dern) if dern else ""})
+                       "Dernier attachement": fmt_date(dern) if dern else "",
+                       "Dernier journal": fmt_date(jr["Dernier journal"].iloc[0]) if len(jr) else "",
+                       "Journaux 7 j": int(jr["Journaux"].iloc[0]) if len(jr) else 0,
+                       "Effectif moyen 7 j": jr["Effectif moyen"].iloc[0] if len(jr) else None,
+                       "Gasoil 7 j (L)": jr["Gasoil consommé (L)"].iloc[0] if len(jr) else None})
     t = pd.DataFrame(lignes)
     tot = t["Marché HT"].sum()
     graphs.kpis([{"label": "Chantiers suivis", "valeur": str(len(t))},
@@ -822,7 +835,10 @@ def vue_ensemble(ctx, chs: list[str]):
                                                                               max_value=1),
                                 "Prévu": st.column_config.NumberColumn(format="percent"),
                                 "Marché HT": st.column_config.NumberColumn(format="localized"),
-                                "Exécuté HT": st.column_config.NumberColumn(format="localized")})
+                                "Exécuté HT": st.column_config.NumberColumn(format="localized"),
+                                "Gasoil 7 j (L)": st.column_config.NumberColumn(format="localized")})
+    remontees.section_journaux(ctx, date.today() - timedelta(days=6), date.today(), chs, "trv-ens-jr",
+                               "📓 Journaux de chantier — 7 derniers jours")
 
 
 # ---------------------------------------------------------------------------- situations

@@ -268,8 +268,10 @@ def onglet_logistique(ctx):
     vues = []
     if role in ROLES_LOG_SAISIE:
         vues.append("📝 Saisie du jour")
+    if role == "Pointeur":
+        vues.append("🚐 Sorties véhicules")
     if role != "Pointeur":
-        vues += ["🚜 Flotte", "🚚 Bons à enlever", "🛡️ Pièces administratives", "🧾 Compte rendu", "⛽ Carburant",
+        vues += ["🚜 Flotte", "🚐 Sorties véhicules", "🚚 Bons à enlever", "🛡️ Pièces administratives", "🧾 Compte rendu", "⛽ Carburant",
                  "💰 Facturation interne", "📊 Tableau de bord"]
     if role in ROLES_LOG:
         vues.append("⚙️ Parc & tarifs")
@@ -286,7 +288,8 @@ def onglet_logistique(ctx):
     import enlevements
     import pieces
     import flotte
-    {"📝 Saisie du jour": _vue_saisie, "🚜 Flotte": flotte.vue, "🚚 Bons à enlever": enlevements.vue_bons, "🛡️ Pièces administratives": pieces.vue, "🧾 Compte rendu": _vue_rapport, "⛽ Carburant": _vue_carburant,
+    import sorties_vehicules
+    {"📝 Saisie du jour": _vue_saisie, "🚜 Flotte": flotte.vue, "🚐 Sorties véhicules": sorties_vehicules.vue, "🚚 Bons à enlever": enlevements.vue_bons, "🛡️ Pièces administratives": pieces.vue, "🧾 Compte rendu": _vue_rapport, "⛽ Carburant": _vue_carburant,
      "💰 Facturation interne": _vue_facturation, "📊 Tableau de bord": _vue_tableau,
      "⚙️ Parc & tarifs": _vue_parc}[vue](ctx)
 
@@ -977,8 +980,10 @@ def _vue_carburant(ctx):
     p = params(ctx)
     du, au = _periode("logc", 30)
     b = bilan_carburant(ctx, du, au)
+    import remontees
     if not len(b):
         st.info("Pas encore de données sur la période (activité saisie ou carburant servi avec code parc).")
+        remontees.section_gasoil_chantiers(ctx, du, au)
         return
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("Carburant théorique", f"{b['Théorique'].sum():,.0f} L".replace(",", " "))
@@ -1015,6 +1020,7 @@ def _vue_carburant(ctx):
                         placeholder="Choisir un engin")
     if code:
         _plein_a_plein(ctx, code, du, au)
+    remontees.section_gasoil_chantiers(ctx, du, au)
     if ctx.user.get("Rôle") in ROLES_LOG:
         obs = b.loc[b["Conso réelle observée"].notna()]
         if len(obs):
@@ -1222,10 +1228,12 @@ def _donnees_periode(ctx, du: date, au: date, chs: list[str], fam: list[str]) ->
 
 
 def _vue_tableau(ctx):
+    import remontees
     noms = _chantiers(ctx)
     j = journal(ctx)
     if not len(j):
-        st.info("Pas encore d'activité saisie.")
+        st.info("Pas encore d'activité d'engins saisie (Saisie du jour ou journal de chantier importé).")
+        remontees.section_sorties(ctx, date.today() - timedelta(days=90), date.today(), None, "logt-sv")
         return
     dmax = max(j["d"].max().date(), date.today())
     dmin = min(j["d"].min().date(), dmax - timedelta(days=1))  # un curseur exige deux bornes différentes
@@ -1320,6 +1328,9 @@ def _vue_tableau(ctx):
                                     "Recettes", "Marge (F)")},
                                 "Taux d'utilisation": st.column_config.ProgressColumn(format="percent", min_value=0,
                                                                                       max_value=1)})
+    remontees.section_sorties(ctx, per[0], per[1], chs, "logt-sv")
+    D["sv"] = remontees.sorties(ctx, per[0], per[1], chs)
+    D["jr"] = remontees.par_chantier(ctx, per[0], per[1], chs)
     st.divider()
     param = p["brut"]
     lib = ", ".join(noms.get(c, c) for c in chs) if chs else "tous les chantiers"
@@ -1400,6 +1411,19 @@ def rapport_periode_excel(D: dict) -> bytes:
                   "graphe": {"type": "barres", "cat": "Code_Parc", "vals": ["Théorique", "Réel"],
                              "titre": "Carburant théorique et réel"}})
     f.append({"nom": "Activité (détail)", "df": a.drop(columns=["d"]).assign(Date=a["d"].dt.strftime("%Y-%m-%d"))})
+    sv, jr = D.get("sv"), D.get("jr")
+    if sv is not None and len(sv):
+        import remontees
+        t = remontees.tableau_sorties_excel(sv)
+        g = t.groupby("Code parc", as_index=False)["Km parcourus"].sum()
+        f.append({"nom": "Sorties véhicules", "df": t})
+        f.append({"nom": "Km par véhicule", "df": g, "graphe": {"type": "barres", "cat": "Code parc",
+                                                                "vals": ["Km parcourus"], "titre": "Km par véhicule"}})
+    if jr is not None and len(jr):
+        f.append({"nom": "Gasoil des chantiers", "df": jr.drop(columns=["Code"]).assign(
+            **{"Dernier journal": jr["Dernier journal"].astype(str)}),
+                  "graphe": {"type": "barres", "cat": "Chantier", "vals": ["Gasoil consommé (L)"],
+                             "titre": "Gasoil consommé (journaux de chantier)"}})
     return GX.excel(f)
 
 

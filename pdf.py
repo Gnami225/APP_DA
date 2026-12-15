@@ -958,7 +958,8 @@ def build_flotte_pdf(param: dict, kpi: list[tuple[str, str]], recap: list[list],
 
 # =========================================================================== rapport de chantier
 def build_rapport_chantier_pdf(param: dict, info: dict, kpi: list[tuple[str, str]], graphes: list[bytes],
-                               t_sec: list[list], t_trv: list[list], t_jr: list[list], alertes: list[str]) -> bytes:
+                               t_sec: list[list], t_trv: list[list], t_jr: list[list], alertes: list[str],
+                               analyse: str = "") -> bytes:
     """Rapport de chantier sur une période (A4 portrait) : chiffres clés, graphiques, progression par section,
     points d'attention, travaux réalisés, journal de chantier, visas."""
     import graphes_export as GX
@@ -988,6 +989,17 @@ def build_rapport_chantier_pdf(param: dict, info: dict, kpi: list[tuple[str, str
         g = Table([[GX.image(x, 92) for x in graphes[:2]]], colWidths=[W / 2] * 2)
         g.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
         els += [g, Spacer(1, 3 * mm)]
+    if analyse:
+        import re as _re
+        els += [_p("ANALYSE DE L'ÉVOLUTION", "sec"), Spacer(1, 1 * mm)]
+        for ligne in analyse.splitlines():
+            ligne = ligne.strip()
+            if not ligne:
+                continue
+            html_ = _re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", _esc(ligne.lstrip("#").strip()))
+            html_ = _re.sub(r"^[-•*]\s+", "• ", html_)
+            els.append(Paragraph(html_, _s["bc_l"]))
+        els.append(Spacer(1, 3 * mm))
     els += [_p("PROGRESSION PAR SECTION", "sec"), Spacer(1, 1.5 * mm),
             _tableau_log(["Section", "Début", "Fin", "Progression", "Exécuté période (F HT)"], t_sec,
                          [c * mm for c in (82, 22, 22, 26, 38)], aligne_droite={1, 2, 3, 4})]

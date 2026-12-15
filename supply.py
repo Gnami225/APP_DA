@@ -299,6 +299,12 @@ def onglet_supply(ctx):
             v = s.groupby("Magasin n", as_index=False)["Valeur"].sum().rename(columns={"Magasin n": "Magasin"})
             graphs.barres(v, "Magasin", "Valeur", "Valeur du stock par magasin", "sc-stock", unite="F")
 
+    # ---------------------------------------------------------------- fiches de terrain importées le soir
+    import remontees
+    codes = [c for c, n in ctx.refs()["chantiers"].items() if n in chs] or None
+    remontees.section_journaux(ctx, per[0], per[1], codes, "sc-jr", "📓 Journaux de chantier")
+    remontees.section_sorties(ctx, per[0], per[1], codes, "sc-sv")
+
     # ---------------------------------------------------------------- export
     st.divider()
     c1, c2 = st.columns(2)

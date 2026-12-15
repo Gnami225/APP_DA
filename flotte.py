@@ -134,6 +134,16 @@ def vue(ctx):
     if not len(d):
         st.info("Le parc est vide : chargez-le dans ⚙️ Parc & tarifs.")
         return
+    try:  # fiches de sortie importées : véhicule actuellement en mission
+        import remontees
+        em = remontees.en_mission(ctx)
+        if len(em):
+            depuis = em.sort_values("ds").groupby("Code_Parc")["ds"].first()
+            m = d["Code"].isin(depuis.index)
+            d.loc[m, "État du jour"] = d.loc[m, "Code"].map(lambda c: f"🚐 En mission depuis le {depuis[c]:%d/%m}"
+                                                              if pd.notna(depuis[c]) else "🚐 En mission")
+    except Exception:  # noqa: BLE001
+        pass
     actifs = st.toggle("Seulement les équipements actifs", value=True, key="fl-actifs")
     if actifs:
         d = d.loc[d["Actif"] == "Oui"]
@@ -147,7 +157,7 @@ def vue(ctx):
     G.kpis([{"label": "Équipements", "valeur": len(f), "aide": "Selon les filtres choisis."},
             {"label": "🚚 Immatriculés (route)", "valeur": int(route.sum())},
             {"label": "🚜 Engins de chantier", "valeur": int((~route).sum())},
-            {"label": "Catégories", "valeur": f["Catégorie"].nunique()},
+            {"label": "🚐 En mission (fiche de sortie)", "valeur": int(f["État du jour"].str.startswith("🚐").sum())},
             {"label": "✅ En activité (dernière saisie)", "valeur": int((f["État du jour"] == ETATS_JOUR["En activité"]).sum())},
             {"label": "🔧 En panne / au garage",
              "valeur": int(f["État du jour"].isin([ETATS_JOUR["En panne"], ETATS_JOUR["Au garage"]]).sum())},
