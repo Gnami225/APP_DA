@@ -215,25 +215,59 @@ def _cellule(r) -> str:
 
 def _vue_genre(ctx, d: pd.DataFrame, g: str, edit: bool):
     d = d.loc[d["Genre"] == g]
+    d0 = d
     if not len(d):
         st.info("Aucun véhicule de cette catégorie dans le parc.")
         return
     types = R.types_du_genre(g)
-    c1, c2 = st.columns([3, 2])
+    labels = {t: R.TYPES[t]["label"] for t in types}
+    c1, c2, c3 = st.columns([3, 2, 2])
     q = c1.text_input("Rechercher", key=f"pc-q-{g}", placeholder="code, immatriculation, catégorie, chantier…")
-    ch = c2.multiselect("Chantier", sorted(set(d["Chantier"]) - {""}), key=f"pc-ch-{g}", placeholder="Tous")
-    fe = st.pills("États", ETATS_FILTRE, selection_mode="multi", key=f"pc-et-{g}", label_visibility="collapsed")
+    cat = c2.multiselect("Catégorie", sorted(set(d["Catégorie"]) - {""}), key=f"pc-cat-{g}", placeholder="Toutes")
+    ch = c3.multiselect("Chantier", sorted(set(d["Chantier"]) - {""}), key=f"pc-ch-{g}", placeholder="Tous")
+    fe = st.pills("États", ETATS_FILTRE, selection_mode="multi", key=f"pc-et-{g}", label_visibility="collapsed",
+                  help="Véhicules ayant au moins une pièce dans l'un de ces états")
+    # ---- filtres par colonne : pièces affichées + état de chaque pièce
+    k_aff = f"pc-aff-{g}"
+    actifs = len(st.session_state.get(k_aff) or []) + sum(
+        1 for t in types if st.session_state.get(f"pc-fp-{g}-{t}"))
+    with st.expander("🔎 Filtrer par pièce (colonnes)" + (f" · {actifs} filtre(s) actif(s)" if actifs else ""),
+                     expanded=bool(actifs)):
+        aff = st.pills("Pièces affichées", list(labels), format_func=labels.get, selection_mode="multi", key=k_aff,
+                       help="Ne montrer que ces colonnes (ex. Patente et Visite technique). Rien de choisi = toutes.")
+        st.caption("État de chaque pièce : ne garder que les véhicules dont la pièce est dans l'état choisi "
+                   "(les filtres se cumulent).")
+        grille = st.columns(3)
+        filtres_piece = {}
+        for i, t in enumerate(aff or types):
+            sel = grille[i % 3].multiselect(labels[t], ETATS_FILTRE, key=f"pc-fp-{g}-{t}", placeholder="Tous les états")
+            if sel:
+                filtres_piece[t] = sel
+        if actifs and st.button("Effacer les filtres de pièces", key=f"pc-fraz-{g}"):
+            for kk in [k_aff] + [f"pc-fp-{g}-{t}" for t in types]:
+                st.session_state.pop(kk, None)
+            st.rerun()
+    if aff:
+        types = [t for t in types if t in aff]
     codes = d.copy()
     if q.strip():
         t = q.strip().lower()
         codes = codes.loc[(codes["Code_Parc"] + " " + codes["Immatriculation"] + " " + codes["Catégorie"] + " "
                            + codes["Équipement"] + " " + codes["Chantier"]).str.lower().str.contains(t, regex=False)]
+    if cat:
+        codes = codes.loc[codes["Catégorie"].isin(cat)]
     if ch:
         codes = codes.loc[codes["Chantier"].isin(ch)]
     if fe:
-        codes = codes.loc[codes["État"].isin(fe)]
+        codes = codes.loc[codes["État"].isin(fe) & codes["Type"].isin(types)]
     garder = set(codes["Code_Parc"])
+    for t, sel in filtres_piece.items():
+        ok = set(d.loc[(d["Type"] == t) & d["État"].isin(sel), "Code_Parc"])
+        garder &= ok
     d = d.loc[d["Code_Parc"].isin(garder)]
+    if not len(d):
+        st.info("Aucun véhicule ne correspond à ces filtres.")
+        return
     modif = edit and st.toggle("✏️ Modifier les pièces", key=f"pc-mod-{g}",
                                help="Possession : Oui / Non / —. Les échéances se saisissent au calendrier.")
     ident = d.drop_duplicates("Code_Parc")[["Code_Parc", "Immatriculation", "Catégorie", "Chantier"]] \
@@ -241,19 +275,27 @@ def _vue_genre(ctx, d: pd.DataFrame, g: str, edit: bool):
     if not modif:
         large = d.assign(c=[_cellule(r) for r in d.to_dict("records")]) \
             .pivot(index="Code_Parc", columns="Pièce", values="c")
-        large = ident.join(large[[R.TYPES[t]["label"] for t in types]]).reset_index()
+        large = ident.join(large.reindex(columns=[R.TYPES[t]["label"] for t in types])).reset_index()
         if g == "engin":
             large = large.drop(columns=["Immatriculation"])
         st.caption(f"{len(large)} véhicule(s) · 🟢 à jour / détenue · 🟠 à renouveler · 🔴 expirée · "
                    "⚫ non détenue · ⚪ à renseigner")
         st.dataframe(large, hide_index=True, width="stretch", height=min(38 * len(large) + 40, 620),
                      column_config={"Code_Parc": st.column_config.TextColumn("Code", pinned=True)})
+        nb_tot = d0["Code_Parc"].nunique()
+        if len(large) < nb_tot or len(types) < len(R.types_du_genre(g)):
+            st.download_button("📊 Exporter ce tableau (Excel)",
+                               data=lambda large=large: _xls_simple(large.rename(columns={"Code_Parc": "Code"}),
+                                                                    "Pièces"),
+                               file_name=f"pieces_{g}s_selection_{date.today()}.xlsx", key=f"pc-xls-{g}")
     else:
         base = []
         for code, gg in d.groupby("Code_Parc", sort=True):
             row = {"Code_Parc": code, "Immatriculation": ident.at[code, "Immatriculation"],
                    "Catégorie": ident.at[code, "Catégorie"]}
             for r in gg.to_dict("records"):
+                if r["Type"] not in types:  # colonne masquée par le filtre « Pièces affichées »
+                    continue
                 lab = R.TYPES[r["Type"]]["label"]
                 row[lab] = POSS_AFF[r["Détenue"]] if R.nature(r["Type"], g) in OUI_NON else r["Échéance saisie"]
             base.append(row)
@@ -635,46 +677,108 @@ def _norm_id(v) -> str:
     return "".join(ch for ch in as_text(v).upper() if ch.isalnum())
 
 
-def rapprocher(ctx, rep: dict) -> tuple[list[dict], list[str]]:
+def rapprocher(ctx, rep: dict) -> tuple[list[dict], dict]:
     """Rattache chaque pièce lue à un engin du parc : immatriculation, puis n° de châssis, puis code.
-    Renvoie (pièces, points à vérifier)."""
+
+    La plaque et le châssis identifient le véhicule physique (une carte grise suit la plaque) : un code différent
+    dans VigieFlotte (ancien code, faute de frappe, code réutilisé dans un autre fichier) est donc corrigé sans
+    alerte. Seuls restent « à vérifier » les cas où les identifiants se contredisent vraiment : deux codes inversés
+    (le code A pointe sur le véhicule B et inversement) ou deux véhicules du fichier qui tombent sur le même engin.
+    Renvoie (pièces, {"resolus": [...], "a_verifier": [...], "introuvables": [...]}).
+    """
     import logistique as LG
+    from collections import defaultdict
     p = LG.parc(ctx)
-    par_code = {as_text(c).upper(): as_text(c).upper() for c in p["Code_Parc"]}
+    codes_parc = {as_text(c).upper() for c in p["Code_Parc"]}
+    par_code = {c: c for c in codes_parc}
     if "Ancien code" in p:  # après le passage aux codes officiels, les fichiers VigieFlotte gardent les anciens codes
         par_code.update({as_text(a).upper(): as_text(c).upper() for c, a in zip(p["Code_Parc"], p["Ancien code"])
                          if as_text(a)})
     par_immat = {_norm_id(i): as_text(c).upper() for c, i in zip(p["Code_Parc"], p["Immatriculation"]) if _norm_id(i)}
     par_serie = {_norm_id(i): as_text(c).upper() for c, i in zip(p["Code_Parc"], p["N° série"])
                  if len(_norm_id(i)) >= 5} if "N° série" in p else {}
-    anomalies, out = [], []
+
+    def resoudre(v):
+        if v.get("immat") and par_immat.get(v["immat"]):
+            return par_immat[v["immat"]], f"immatriculation {v['immat']}"
+        if v.get("serie") and par_serie.get(v["serie"]):
+            return par_serie[v["serie"]], f"n° de châssis {v['serie']}"
+        if par_code.get(v.get("code")):
+            return par_code[v["code"]], "code"
+        return None, ""
+
+    # 1. chaque véhicule du fichier → engin du parc
+    vus = {}
+    for v in rep["vehicules"]:
+        cle = (v["fichier"], v["code"], v["immat"], v["serie"])
+        vus[cle] = (*resoudre(v), v)
+    reclame = defaultdict(set)  # engin du parc → codes du fichier qui y aboutissent
+    for (f, code, im, se), (cible, par, v) in vus.items():
+        if cible:
+            reclame[cible].add(code)
+    resolus, a_verifier, introuvables = [], [], []
+    deja = set()
+    for (f, code, im, se), (cible, par, v) in vus.items():
+        if not cible:
+            lib = f"{code or im or se} ({f}) : absent du parc — ses pièces ne sont pas chargées. Ajoutez l'engin dans " \
+                  "Parc & tarifs (avec son immatriculation ou son n° de châssis) puis relancez la reprise."
+            if lib not in deja:
+                introuvables.append(lib)
+                deja.add(lib)
+            continue
+        if not code:
+            resolus.append(f"Véhicule sans code ({f}) → {cible}, reconnu par {par}.")
+            continue
+        if code == cible or par == "code":
+            continue
+        inverse = code in codes_parc and any(c != code for c in reclame.get(code, set())) \
+            and cible in {c for c in reclame.get(code, set())}
+        if inverse:
+            k = tuple(sorted((code, cible)))
+            if k not in deja:
+                deja.add(k)
+                a_verifier.append(
+                    f"**{k[0]} et {k[1]} semblent inversés** : VigieFlotte et le parc n'associent pas les mêmes "
+                    f"immatriculations à ces deux codes. Les pièces suivent la plaque (elles sont justes) ; vérifiez sur "
+                    f"le terrain quel tracteur porte quel code, puis corrigez la source fautive.")
+            continue
+        motif = ("ancien code ou code renommé" if code not in codes_parc
+                 else "code déjà porté par un autre véhicule du parc")
+        if _norm_id(code).replace("O", "0") == _norm_id(cible).replace("O", "0"):
+            motif = "faute de frappe (lettre O / chiffre 0)"
+        lib = f"{code} → {cible} ({motif}, reconnu par {par})."
+        if lib not in deja:
+            resolus.append(lib)
+            deja.add(lib)
+    # deux véhicules distincts du fichier sur le même engin du parc
+    for cible, codes in reclame.items():
+        lignes = [v for (cible2, par, v) in vus.values() if cible2 == cible]
+        ids = {(v["immat"], v["serie"]) for v in lignes if v["immat"] or v["serie"]}
+        if len(ids) > 1 and len({v["immat"] for v in lignes if v["immat"]}) > 1:
+            a_verifier.append(f"**{cible}** reçoit {len(ids)} véhicules différents du fichier ({', '.join(sorted(codes))}) :"
+                              " vérifiez les immatriculations dans le parc.")
     from collections import Counter
     for (fichier, code), n in Counter((v["fichier"], v["code"]) for v in rep["vehicules"]).items():
         if n > 1 and code:
-            anomalies.append(f"Code {code} présent {n} fois dans le fichier {fichier} : rattaché par "
-                             "l'immatriculation.")
-    for v in rep["vehicules"]:
-        if not v["code"]:
-            anomalies.append(f"Véhicule sans code dans le fichier {v['fichier']} (immatriculation {v['immat'] or '—'}).")
+            cibles = {vus[(v["fichier"], v["code"], v["immat"], v["serie"])][0] for v in rep["vehicules"]
+                      if v["fichier"] == fichier and v["code"] == code}
+            if len(cibles) == n and None not in cibles:
+                resolus.append(f"Code {code} présent {n} fois dans le fichier {fichier} → chaque véhicule reconnu par "
+                               f"sa plaque ({', '.join(sorted(cibles))}).")
+            else:
+                a_verifier.append(f"**Code {code} présent {n} fois** dans le fichier {fichier} sans pouvoir distinguer "
+                                  "les véhicules : renseignez leurs immatriculations.")
+
+    # 2. pièces → engin du parc
+    out = []
     for x in rep["pieces"]:
-        code = (par_immat.get(x["immat"]) if x["immat"] else None) or \
-               (par_serie.get(x.get("serie", "")) if x.get("serie") else None) or par_code.get(x["code"])
-        if not code:
-            msg = f"{x['code'] or x['immat']} : introuvable dans le parc (pièces non chargées)."
-            if msg not in anomalies:
-                anomalies.append(msg)
-            continue
-        if x["code"] and code != x["code"]:
-            par = f"immatriculation {x['immat']}" if x["immat"] and par_immat.get(x["immat"]) == code \
-                else f"n° de châssis {x.get('serie')}"
-            msg = f"{x['code']} rattaché à {code} dans le parc (même {par})."
-            if msg not in anomalies:
-                anomalies.append(msg)
-        out.append({"Code_Parc": code, "Type pièce": x["Type pièce"], "Détenue": x["Détenue"],
-                    **({"Échéance": x["Échéance"]} if "Échéance" in x else {})})
+        code, _ = resoudre(x)
+        if code:
+            out.append({"Code_Parc": code, "Type pièce": x["Type pièce"], "Détenue": x["Détenue"],
+                        **({"Échéance": x["Échéance"]} if "Échéance" in x else {})})
     # un même engin ne garde qu'une ligne par pièce (la dernière lue)
     out = list({(o["Code_Parc"], o["Type pièce"]): o for o in out}.values())
-    return out, list(dict.fromkeys(anomalies))
+    return out, {"resolus": resolus, "a_verifier": a_verifier, "introuvables": introuvables}
 
 
 def apercu(ctx, pcs: list[dict]) -> dict:
@@ -724,9 +828,16 @@ def _vue_reprise(ctx, d: pd.DataFrame, c: pd.DataFrame, edit: bool):
                f"{len(rep['couples'])} couple(s) porte-chars. Par rapport à l'app : **{ap['nouvelles']}** nouvelle(s), "
                f"**{ap['modifiees']}** modifiée(s) dont {ap['dates_effacees']} échéance(s) vidée(s), "
                f"{ap['identiques']} identique(s).")
-    if anomalies:
-        with st.expander(f"⚠️ {len(anomalies)} point(s) à vérifier dans les fichiers", expanded=True):
-            st.markdown("\n".join(f"- {x}" for x in anomalies))
+    if anomalies["a_verifier"]:
+        with st.expander(f"⚠️ {len(anomalies['a_verifier'])} point(s) à vérifier", expanded=True):
+            st.markdown("\n".join(f"- {x}" for x in anomalies["a_verifier"]))
+    if anomalies["introuvables"]:
+        with st.expander(f"🚫 {len(anomalies['introuvables'])} véhicule(s) absent(s) du parc", expanded=False):
+            st.markdown("\n".join(f"- {x}" for x in anomalies["introuvables"]))
+    if anomalies["resolus"]:
+        with st.expander(f"✅ {len(anomalies['resolus'])} écart(s) de code corrigé(s) automatiquement "
+                         "(la plaque ou le châssis fait foi)", expanded=False):
+            st.markdown("\n".join(f"- {x}" for x in anomalies["resolus"]))
     if st.button(f"📥 Mettre à jour ({ap['nouvelles'] + ap['modifiees']} pièce(s), {len(rep['couples'])} couple(s))",
                  type="primary", key="pc-rep-go", disabled=not pcs):
         n = ecrire(ctx, pcs, action="Reprise VigieFlotte")
