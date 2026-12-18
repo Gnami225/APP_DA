@@ -1471,8 +1471,9 @@ def _anciens_codes(ctx, admin: bool):
         off = set(recodage.officiels()["Code"].str.strip().str.upper())
     except Exception:  # noqa: BLE001
         off = set()
-    n_off = int(anciens["Code_Parc"].map(lambda c: as_text(c).upper() in off).sum())
-    anciens = anciens.loc[~anciens["Code_Parc"].map(lambda c: as_text(c).upper() in off)]
+    est_off = [as_text(c).upper() in off for c in anciens["Code_Parc"]]  # liste : sûr même si le tableau est vide
+    n_off = sum(est_off)
+    anciens = anciens.loc[[not x for x in est_off]]
     if n_off:
         st.info(f"{n_off} code(s) officiel(s) sont dans le parc sans catégorie : ouvrez l'onglet **Codes officiels** "
                 "et appliquez-les — chacun sera fusionné avec la fiche du même engin ou intégré au parc.")
