@@ -1510,7 +1510,9 @@ def _editer_parc(ctx, admin: bool):
     p = p.loc[p["Catégorie"].map(as_text) != ""]
     if not len(p):
         st.info("Aucun équipement du parc logistique pour l'instant : chargez le parc ci-dessus.")
-    cols = ["Code_Parc", "Catégorie", "Désignation engin", "Marque / Modèle", "Immatriculation", "Chantier",
+    if "N° série" not in p:
+        p["N° série"] = ""
+    cols = ["Code_Parc", "Catégorie", "Désignation engin", "Marque / Modèle", "Immatriculation", "N° série", "Chantier",
             "Conducteur habituel", "Unité compteur", "Conso théorique", "Source conso", "Tarif interne (F)",
             "Unité tarif", "Coût fixe / jour (F)", "Actif", "Observations"]
     v = p[cols].copy()
@@ -1526,10 +1528,17 @@ def _editer_parc(ctx, admin: bool):
         v.insert(1, "Pièces", [f"{pe[c]['voyant']} {pe[c]['resume']}" if c in pe else "" for c in v["Code_Parc"]])
     except Exception:  # noqa: BLE001
         pass
-    fc1, fc2 = st.columns(2)
+    fc0, fc1, fc2 = st.columns([2, 1.3, 1.3])
+    f_q = fc0.text_input("Rechercher un équipement", key="logp-q",
+                         placeholder="code, immatriculation, châssis, marque… (ex. TRR007, 964JV01)")
     f_ch = fc1.selectbox("Filtrer par chantier", ["(tous)"] + list(chs), format_func=lambda c: chs.get(c, c),
                          key="logp-fch")
     f_cat = fc2.selectbox("Filtrer par catégorie", ["(toutes)"] + cats, key="logp-fcat")
+    if f_q.strip():
+        t_ = re.sub(r"[^A-Z0-9]", "", f_q.upper())
+        txt = (v["Code_Parc"] + v["Immatriculation"] + v["N° série"] + v["Marque / Modèle"] + v["Désignation engin"]
+               + v["Catégorie"]).map(lambda x: re.sub(r"[^A-Z0-9]", "", x.upper()))
+        v = v.loc[txt.str.contains(t_, regex=False)] if t_ else v
     if f_ch != "(tous)":
         v = v.loc[v["Chantier"] == f_ch]
     if f_cat != "(toutes)":
@@ -1538,7 +1547,10 @@ def _editer_parc(ctx, admin: bool):
                "Conso théorique vide = valeur de la catégorie. Tarif interne vide = tarif de base de la catégorie "
                + ("" if admin else "(tarifs et coûts : administrateur uniquement)."))
     vv = st.session_state.get("logp-v", 0)
-    ed = st.data_editor(v, hide_index=True, width="stretch", num_rows="fixed", key=f"logp-ed-{f_ch}-{f_cat}-{vv}",
+    if not len(v):
+        st.info("Aucun équipement ne correspond à la recherche.")
+    ed = st.data_editor(v, hide_index=True, width="stretch", num_rows="fixed",
+                        key=f"logp-ed-{f_ch}-{f_cat}-{abs(hash(f_q.strip().upper())) % 10**8}-{vv}",
                         disabled=["Code_Parc", "Source conso", "Pièces"] + ([] if admin else ["Tarif interne (F)", "Unité tarif",
                                                                                     "Coût fixe / jour (F)"]),
                         column_config={
@@ -1546,6 +1558,8 @@ def _editer_parc(ctx, admin: bool):
                             "Pièces": st.column_config.TextColumn("Pièces admin.", width="medium",
                                                                   help="🔴 expirée · 🟠 à renouveler · 🟢 à jour"),
                             "Catégorie": st.column_config.SelectboxColumn(options=cats),
+                            "Immatriculation": st.column_config.TextColumn("✏️ Immatriculation"),
+                            "N° série": st.column_config.TextColumn("✏️ N° série / châssis"),
                             "Chantier": st.column_config.SelectboxColumn(options=[""] + list(chs)),
                             "Unité compteur": st.column_config.SelectboxColumn(options=[""] + log_ref.UNITES_COMPTEUR),
                             "Unité tarif": st.column_config.SelectboxColumn(options=[""] + log_ref.UNITES_TARIF),
