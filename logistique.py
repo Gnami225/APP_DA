@@ -1466,6 +1466,16 @@ def _anciens_codes(ctx, admin: bool):
     p = ctx.load("PARC")
     cat = p["Catégorie"].map(as_text)
     anciens = p.loc[(cat == "") & p["Actif"].map(_actif) & (p["Code_Parc"].map(as_text) != "")]
+    try:  # les codes officiels sans catégorie ne sont pas de vieux codes : ils se règlent dans « Codes officiels »
+        import recodage
+        off = set(recodage.officiels()["Code"].str.strip().str.upper())
+    except Exception:  # noqa: BLE001
+        off = set()
+    n_off = int(anciens["Code_Parc"].map(lambda c: as_text(c).upper() in off).sum())
+    anciens = anciens.loc[~anciens["Code_Parc"].map(lambda c: as_text(c).upper() in off)]
+    if n_off:
+        st.info(f"{n_off} code(s) officiel(s) sont dans le parc sans catégorie : ouvrez l'onglet **Codes officiels** "
+                "et appliquez-les — chacun sera fusionné avec la fiche du même engin ou intégré au parc.")
     if not len(anciens):
         return
     connus = {as_text(c).upper(): as_text(d) for c, d, k in zip(p["Code_Parc"], p["Désignation engin"], cat) if k}

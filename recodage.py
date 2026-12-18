@@ -41,17 +41,32 @@ def officiels() -> pd.DataFrame:
         return pd.DataFrame(columns=["N°", "Code", "ID", "Marque", "Modèle / distinction"])
 
 
+def _a_categorie(p: pd.DataFrame) -> pd.Series:
+    return p["Catégorie"].map(as_text) != "" if "Catégorie" in p else pd.Series(True, index=p.index)
+
+
 def correspondance(ctx) -> tuple[pd.DataFrame, list[dict]]:
-    """(tableau des codes officiels avec l'équipement du parc retrouvé, équipements du parc absents de la liste)."""
+    """(tableau des codes officiels avec l'équipement du parc retrouvé, équipements du parc absents de la liste).
+
+    Seules les fiches du parc logistique (avec catégorie) sont rapprochées. Une ligne SANS catégorie qui porte déjà
+    un code officiel (reste de l'ancien onglet PARC des DA) n'est qu'un doublon vide : elle est fusionnée dans la
+    fiche retrouvée, ou complétée et intégrée au parc si l'équipement n'y figure pas encore (ex. semi-remorques).
+    """
     o = officiels()
-    p = ctx.load("PARC")
-    p = p.loc[p["Code_Parc"].map(as_text) != ""]
+    p0 = ctx.load("PARC")
+    p0 = p0.loc[p0["Code_Parc"].map(as_text) != ""]
+    p = p0.loc[_a_categorie(p0)]
+    vides = {as_text(c).strip().upper() for c in p0.loc[~_a_categorie(p0), "Code_Parc"]}
     codes = {as_text(c).strip().upper() for c in p["Code_Parc"]}
     par_imm = {_nid(i): as_text(c).upper() for c, i in zip(p["Code_Parc"], p["Immatriculation"]) if _nid(i)}
     series: dict[str, list[str]] = {}
-    for c, s, i in zip(p["Code_Parc"], p["N° série"], p["Immatriculation"]):
-        if _nid(s) not in INUTILES:
-            series.setdefault(_nid(s), []).append(as_text(c).upper())
+    for c, s_ in zip(p["Code_Parc"], p["N° série"]):
+        if _nid(s_) not in INUTILES:
+            series.setdefault(_nid(s_), []).append(as_text(c).upper())
+    anciens_codes = {}
+    if "Ancien code" in p:
+        anciens_codes = {as_text(a).upper(): as_text(c).upper() for c, a in zip(p["Code_Parc"], p["Ancien code"])
+                         if as_text(a)}
     inverse = {v: k for k, v in CORRESPONDANCE.items()}
     lignes, pris = [], set()
     for r in o.to_dict("records"):
@@ -59,23 +74,40 @@ def correspondance(ctx) -> tuple[pd.DataFrame, list[dict]]:
         ancien, base = "", ""
         if nouveau in codes:
             ancien, base = nouveau, "✅ déjà au code officiel"
-        elif ident and ident in par_imm:
+        elif ident and ident in par_imm and par_imm[ident] not in pris:
             ancien, base = par_imm[ident], "immatriculation"
         elif ident not in INUTILES and len(series.get(ident, [])) == 1 and series[ident][0] not in pris:
             ancien, base = series[ident][0], "n° de châssis / série"
-        elif inverse.get(nouveau, "") in codes:
+        elif inverse.get(nouveau, "") in codes and inverse[nouveau] not in pris:
             ancien, base = inverse[nouveau], "marque et modèle (correspondance établie)"
+        elif nouveau in vides:
+            base = "➕ à intégrer au parc (fiche sans catégorie complétée)"
         else:
             base = "🆕 nouvel équipement (ajouté au parc)"
         if ancien:
             pris.add(ancien)
         lignes.append({"Code officiel": nouveau, "Ancien code": ancien if ancien != nouveau else "",
-                       "Rapproché par": base, "Identifiant (liste)": r["ID"], "Marque": r["Marque"],
-                       "Modèle / distinction": r["Modèle / distinction"], "_ancien": ancien})
+                       "Rapproché par": base, "Doublon vide fusionné": "oui" if nouveau in vides and ancien else "",
+                       "Identifiant (liste)": r["ID"], "Marque": r["Marque"],
+                       "Modèle / distinction": r["Modèle / distinction"], "_ancien": ancien,
+                       "_vide": nouveau in vides})
     restes = [{"Code": as_text(c), "Catégorie": as_text(k), "Immatriculation": as_text(i)}
               for c, k, i in zip(p["Code_Parc"], p["Catégorie"], p["Immatriculation"])
               if as_text(c).upper() not in pris]
     return pd.DataFrame(lignes), restes
+
+
+def _categorie_officielle(code: str, modele: str, par_prefixe: dict) -> tuple[str, str]:
+    """Catégorie et famille d'un équipement de la liste officielle absent du parc logistique : celles des engins
+    du parc de la même famille de codes (PEL → PELLE…), sinon le modèle de la liste."""
+    import re
+    pre = re.match(r"[A-Z]+", code).group() if re.match(r"[A-Z]+", code) else code
+    if pre in par_prefixe:
+        return par_prefixe[pre]
+    m = modele.upper().strip()
+    if "REMORQUE" in m:
+        return "SEMI-REMORQUE", "Remorque / citerne"
+    return m or pre, ""
 
 
 def appliquer(ctx, corr: pd.DataFrame) -> dict[str, int]:
@@ -93,6 +125,30 @@ def appliquer(ctx, corr: pd.DataFrame) -> dict[str, int]:
         if not len(df):
             continue
         n = 0
+        if table == "PARC":
+            df = df.fillna("")
+            if "Ancien code" not in df:
+                df["Ancien code"] = ""
+            cat = df["Catégorie"].map(as_text) != ""
+            # 1. doublons vides (ancien onglet PARC) d'un engin retrouvé : leurs infos complètent la fiche, puis
+            #    la ligne vide disparaît (même engin, deux lignes)
+            fusion = set(a_changer["Code officiel"]) | set(corr.loc[corr["Rapproché par"].str.startswith("✅"),
+                                                                     "Code officiel"])
+            for nouveau in fusion:
+                vide = df.index[(df["Code_Parc"].map(as_text).str.upper() == nouveau) & ~cat]
+                if not len(vide):
+                    continue
+                anc = next((a for a, nv in m.items() if nv == nouveau), nouveau)
+                cible = df.index[(df["Code_Parc"].map(as_text).str.upper() == anc) & cat]
+                if len(cible):
+                    for col in df.columns:
+                        if col in ("Code_Parc", "Actif"):
+                            continue
+                        if as_text(df.at[cible[0], col]) == "" and as_text(df.at[vide[0], col]) != "":
+                            df.at[cible[0], col] = df.at[vide[0], col]
+                    df = df.drop(index=vide)
+                    cat = df["Catégorie"].map(as_text) != ""
+                    n += len(vide)
         for col in cols:
             if col not in df:
                 continue
@@ -101,22 +157,40 @@ def appliquer(ctx, corr: pd.DataFrame) -> dict[str, int]:
             n += int((apres != avant).sum())
             df[col] = apres
         if table == "PARC":
-            if "Ancien code" not in df:
-                df["Ancien code"] = ""
             for nouveau, ancien in zip(a_changer["Code officiel"], a_changer["_ancien"]):
                 k = df["Code_Parc"] == nouveau
                 df.loc[k, "Ancien code"] = ancien
                 mq, mo = off.at[nouveau, "Marque"], off.at[nouveau, "Modèle / distinction"]
                 if mq.strip():  # marque / modèle propres de la liste officielle (engins)
                     df.loc[k, "Marque / Modèle"] = f"{mq} {mo}".strip()
+            # 2. équipements de la liste absents du parc logistique : fiche complétée (ligne vide existante) ou créée
+            import re
+            cat = df["Catégorie"].map(as_text) != ""
+            par_prefixe = {}
+            for c, k_, f_ in zip(df.loc[cat, "Code_Parc"], df.loc[cat, "Catégorie"], df.loc[cat, "Famille"]
+                                 if "Famille" in df else [""] * int(cat.sum())):
+                mm = re.match(r"[A-Z]+", as_text(c).upper())
+                if mm and as_text(c).upper() in set(off.index):
+                    par_prefixe.setdefault(mm.group(), (as_text(k_), as_text(f_)))
             nouveaux = corr.loc[corr["_ancien"] == ""]
-            ajout = [{"Code_Parc": r["Code officiel"], "Désignation engin": r["Modèle / distinction"].title(),
-                      "Type": r["Modèle / distinction"], "Catégorie": "SEMI-REMORQUE" if "REMORQUE" in
-                      r["Modèle / distinction"].upper() else r["Modèle / distinction"].upper(),
-                      "Famille": "Remorque / citerne" if "REMORQUE" in r["Modèle / distinction"].upper() else "",
-                      "Immatriculation": "" if _nid(r["Identifiant (liste)"]) in INUTILES else r["Identifiant (liste)"],
-                      "Marque / Modèle": r["Marque"], "Actif": "TRUE", "Observations": "Ajouté depuis la liste officielle"}
-                     for r in nouveaux.to_dict("records") if r["Code officiel"] not in set(df["Code_Parc"])]
+            ajout = []
+            for r in nouveaux.to_dict("records"):
+                code = r["Code officiel"]
+                k_, f_ = _categorie_officielle(code, r["Modèle / distinction"], par_prefixe)
+                fiche = {"Désignation engin": r["Modèle / distinction"].title() or k_.title(),
+                         "Type": r["Modèle / distinction"], "Catégorie": k_, "Famille": f_,
+                         "Immatriculation": "" if _nid(r["Identifiant (liste)"]) in INUTILES | {"??"}
+                         else r["Identifiant (liste)"],
+                         "Marque / Modèle": f"{r['Marque']} {r['Modèle / distinction']}".strip(), "Actif": "TRUE",
+                         "Observations": "Complété depuis la liste officielle"}
+                ligne = df.index[df["Code_Parc"].map(as_text).str.upper() == code]
+                if len(ligne):
+                    for col, v in fiche.items():
+                        if col in df and (as_text(df.at[ligne[0], col]) == "" or col in ("Catégorie", "Actif")):
+                            df.at[ligne[0], col] = v
+                    n += 1
+                else:
+                    ajout.append({"Code_Parc": code, **fiche})
             if ajout:
                 df = pd.concat([df, pd.DataFrame(ajout)], ignore_index=True).fillna("")
                 n += len(ajout)
@@ -136,7 +210,7 @@ def vue(ctx):
     if not len(corr):
         st.info("Liste des codes officiels introuvable.")
         return
-    a_faire = corr.loc[(corr["Ancien code"] != "") | (corr["_ancien"] == "")]
+    a_faire = corr.loc[(corr["Ancien code"] != "") | (corr["_ancien"] == "") | (corr["Doublon vide fusionné"] != "")]
     st.caption("Passage aux **codes officiels PWC** (130 équipements). Le code change partout : parc, DA, BC, journal "
                "des engins, mouvements de stock, pièces administratives et enlèvements. L'ancien code reste noté "
                "dans le parc et continue d'être reconnu à la saisie.")
@@ -145,15 +219,23 @@ def vue(ctx):
     filtre = st.pills("Afficher", ["À changer", "Tout"], default="À changer", key="rc-filtre",
                       label_visibility="collapsed")
     v = a_faire if filtre != "Tout" else corr
-    st.dataframe(v.drop(columns=["_ancien"]), hide_index=True, width="stretch", height=min(36 * len(v) + 40, 520))
+    nv = int(corr["_vide"].sum())
+    if nv:
+        st.info(f"{nv} code(s) officiel(s) existent déjà dans l'onglet PARC **sans catégorie** (reste de l'ancienne app "
+                "des DA). Ce ne sont pas de vieux codes : à l'application, chacun est fusionné dans la fiche du parc "
+                "logistique retrouvée (même engin), ou complété et intégré au parc s'il n'y figure pas encore "
+                "(ex. semi-remorques SMR).")
+    st.dataframe(v.drop(columns=["_ancien", "_vide"]), hide_index=True, width="stretch",
+                 height=min(36 * len(v) + 40, 520))
     if restes:
         with st.expander(f"{len(restes)} équipement(s) du parc absent(s) de la liste officielle — ils gardent leur code"):
             st.dataframe(pd.DataFrame(restes), hide_index=True, width="stretch")
     if len(a_faire):
         n_ch = int((a_faire["Ancien code"] != "").sum())
         n_new = int((a_faire["_ancien"] == "").sum())
-        ok = st.checkbox(f"J'ai vérifié la correspondance : changer {n_ch} code(s) et ajouter {n_new} équipement(s)",
-                         key="rc-ok")
+        n_fu = int((a_faire["Doublon vide fusionné"] != "").sum())
+        ok = st.checkbox(f"J'ai vérifié la correspondance : changer {n_ch} code(s), fusionner {n_fu} doublon(s) vide(s) "
+                         f"et intégrer {n_new} équipement(s) au parc", key="rc-ok")
         if st.button("🔁 Appliquer les codes officiels", type="primary", disabled=not ok, key="rc-go"):
             with st.spinner("Changement des codes dans toutes les tables…"):
                 bilan = appliquer(ctx, corr)
