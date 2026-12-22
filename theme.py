@@ -292,10 +292,10 @@ html[data-pwc-nuit] .st-key-entete{background:#071A3D;border:1px solid #24467F}
 .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button{width:100%}
 button[data-testid="stBaseButton-primary"],button[data-testid="stBaseButton-primaryFormSubmit"],
 a[data-testid="stBaseLinkButton-primary"]{background:var(--pwc-or)!important;border-color:var(--pwc-or)!important;
-  color:#fff!important}
+  color:#1A0F00!important}
 button[data-testid="stBaseButton-primary"]:hover,button[data-testid="stBaseButton-primaryFormSubmit"]:hover{
   background:#D98200!important;border-color:#D98200!important}
-button[data-testid="stBaseButton-primary"] *,button[data-testid="stBaseButton-primaryFormSubmit"] *{color:#fff!important}
+button[data-testid="stBaseButton-primary"] *,button[data-testid="stBaseButton-primaryFormSubmit"] *{color:#1A0F00!important}
 button[data-testid="stBaseButton-secondary"]:hover{border-color:var(--pwc-bleu)!important;color:var(--pwc-bleu)!important}
 /* ---- choix (segmented / pills) : bloc rectangulaire, option active en bleu plein ---- */
 [data-testid="stButtonGroup"] button{border-radius:3px!important;font-weight:400}
@@ -350,7 +350,7 @@ div[class*="st-key-module-"]:hover{border-color:var(--pwc-bleu)!important}
 .pwc-mod .i.a{color:var(--pwc-or)}
 .pwc-mod .t{font-weight:500;font-size:1.02rem;margin:.5rem 0 .15rem;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
 .pwc-mod .s{color:var(--pwc-mu);font-size:.84rem;line-height:1.4}
-.pwc-mod .n{font-family:"IBM Plex Mono",monospace;font-size:.66rem;color:var(--pwc-mu);letter-spacing:.06em;float:right}
+.pwc-mod .n{align-self:flex-end;margin-bottom:-1rem;font-family:"IBM Plex Mono",monospace;font-size:.66rem;color:var(--pwc-mu);letter-spacing:.06em;float:right}
 .pwc-mbadge{font-family:"IBM Plex Mono",monospace;background:var(--pwc-teinte-or);color:var(--pwc-or-tx);border-radius:2px;
   padding:.05rem .45rem;font-size:.64rem;letter-spacing:.06em;text-transform:uppercase}
 .st-key-carte-afaire{border-left:3px solid var(--pwc-or)!important}
@@ -390,6 +390,68 @@ div[class*="st-key-module-"]:hover{border-color:var(--pwc-bleu)!important}
 hr{border-color:var(--pwc-bo)!important}
 /* Plan de nuit : les graphiques (couleurs fixes du plan) sont éclaircis pour rester lisibles sur fond sombre */
 html[data-pwc-nuit] .vega-embed{filter:brightness(1.7) saturate(1.05)}
+/* ======================= couche UX (guide ui-ux-pro-max : accessibilité → tactile → lisibilité) ======================= */
+/* 1. focus clavier visible partout : bleu sur fond clair (9,4:1), orange de nuit ; jamais supprimé */
+:root{--pwc-focus:#0B3D91} html[data-pwc-nuit]{--pwc-focus:#FFA62B}
+.stApp button:focus-visible,.stApp a:focus-visible,.stApp [role="tab"]:focus-visible,.stApp summary:focus-visible,
+.stApp [role="checkbox"]:focus-visible,.stApp [role="radio"]:focus-visible{outline:2px solid var(--pwc-focus)!important;
+  outline-offset:2px!important;box-shadow:none!important}
+.stApp [data-baseweb="input"]:focus-within,.stApp [data-baseweb="select"]>div:focus-within,
+.stApp [data-baseweb="textarea"]:focus-within{outline:2px solid var(--pwc-focus);outline-offset:1px}
+.st-key-entete button:focus-visible{outline-color:#FFA62B!important}
+/* 2. curseur « main » sur tout ce qui se clique */
+.stApp button:not(:disabled),.stApp summary,.stApp [role="tab"],.stApp label:has(input[type="checkbox"]){cursor:pointer}
+/* 3. aucun texte sous 12 px (étiquettes techniques remontées à 0,8 rem = 12 px) */
+[data-testid="stMetricLabel"] p,.pwc-mod .n,.pwc-mbadge,.pwc-badge,.pwc-bar .rev,.pwc-afaire{font-size:.8rem!important}
+/* 4. chiffres alignés (colonnes de montants, quantités, compteurs) */
+.stApp input[type="number"],.stApp [data-testid="stTable"] td,.stApp [data-testid="stMarkdownContainer"] table td,
+.pwc-chiffre{font-variant-numeric:tabular-nums}
+/* 5. tuiles de l'accueil cliquables en entier (un seul geste, plus de 13 boutons « Ouvrir » identiques) */
+div[class*="st-key-module-"]{position:relative}
+div[class*="st-key-module-"] .stButton{position:absolute!important;inset:0;z-index:3;margin:0!important}
+div[class*="st-key-module-"] .stButton button{width:100%!important;height:100%!important;opacity:0;border:0!important}
+div[class*="st-key-module-"] div[data-testid="stElementContainer"]:has(.stButton){position:static!important}
+div[class*="st-key-module-"]:has(button:focus-visible){outline:2px solid var(--pwc-focus);outline-offset:2px}
+div[class*="st-key-module-"]:has(button:active){background:var(--pwc-teinte)!important}
+@media (hover:hover){div[class*="st-key-module-"]:hover{border-color:var(--pwc-bleu)!important}}
+.pwc-mod{min-height:96px;display:flex;flex-direction:column}
+.pwc-mod .s{flex:1}
+.pwc-go{align-self:flex-end;margin-top:.45rem;font-size:.82rem;font-weight:500;color:var(--pwc-bleu);
+  display:flex;align-items:center;gap:.3rem}
+.pwc-go .f{font-family:"Material Symbols Rounded";font-size:1.1rem}
+/* 6. barre des modules : reste à portée en faisant défiler les longues pages */
+div[data-testid="stLayoutWrapper"]:has(> .st-key-nav-barre){position:sticky;top:.4rem;z-index:40}
+.st-key-nav-barre{box-shadow:0 2px 0 var(--pwc-fond)}
+/* 7. tactile : cibles d'au moins 44 px, espacées */
+@media (pointer:coarse){
+  .stButton>button,.stDownloadButton>button,.stFormSubmitButton>button,[data-testid="stButtonGroup"] button,
+  .st-key-nav-module button{min-height:44px!important}
+  [data-baseweb="select"]>div,[data-baseweb="input"]{min-height:44px}}
+/* 8. téléphone : bandeau sur une seule ligne, menu des modules en bande qui défile, tuiles plus compactes */
+@media (max-width:640px){
+  .st-key-entete{padding:.4rem .55rem!important}
+  .st-key-entete [data-testid="stHorizontalBlock"]{flex-wrap:nowrap!important;gap:.4rem!important}
+  .st-key-entete [data-testid="stColumn"]{min-width:0!important;width:auto!important;flex:0 0 auto!important}
+  .st-key-entete [data-testid="stColumn"]:first-child{flex:1 1 auto!important}
+  .pwc-bar .rev,.pwc-bar .u{display:none}
+  .pwc-bar .t{font-size:.95rem}
+  .st-key-entete-quitter button p{display:none}
+  .st-key-entete button{min-width:44px;padding:0 .6rem!important}
+  .st-key-nav-barre [data-testid="stHorizontalBlock"]{flex-wrap:nowrap!important;gap:.3rem!important}
+  .st-key-nav-barre [data-testid="stColumn"]{min-width:0!important;width:auto!important}
+  .st-key-nav-barre [data-testid="stColumn"]:first-child{flex:0 0 auto!important}
+  .st-key-nav-barre [data-testid="stColumn"]:last-child{flex:1 1 0!important;overflow:hidden}
+  .st-key-nav-accueil button p{display:none}
+  .st-key-nav-accueil button{min-width:44px;padding:0 .7rem!important}
+  .st-key-nav-module div[data-testid="stButtonGroup"]>div{flex-wrap:nowrap!important;overflow-x:auto!important;
+    scroll-snap-type:x proximity;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent)}
+  .st-key-nav-module button{flex:0 0 auto;scroll-snap-align:start;white-space:nowrap}
+  [data-testid="stMainBlockContainer"] [data-testid="stButtonGroup"]>div{flex-wrap:nowrap!important;overflow-x:auto!important;
+    scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent)}
+  [data-testid="stMainBlockContainer"] [data-testid="stButtonGroup"] button{flex:0 0 auto;white-space:nowrap}
+  .pwc-mod{min-height:0}
+  .pwc-mod .s{font-size:.86rem}
+  .pwc-hello .h{font-size:1.4rem}}
 </style>"""
 
 JS_NUIT = """<script>

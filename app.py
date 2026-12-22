@@ -2504,10 +2504,11 @@ def _accueil(user: dict, onglets: dict, items: list[tuple]):
                 sym = theme.ICONES.get(ico.replace("\ufe0f", ""), "folder")
                 st.markdown(f'<div class="pwc-mod"><span class="n">M-{k + 1:02d}</span>'
                             f'<div class="i{" a" if nom in par_module else ""}">{theme.icone(sym)}</div>'
-                            f'<div class="t">{nom}{badge}</div><div class="s">{desc}</div></div>',
+                            f'<div class="t">{nom}{badge}</div><div class="s">{desc}</div>'
+                            f'<div class="pwc-go" aria-hidden="true">Ouvrir<span class="f">arrow_forward</span></div></div>',
                             unsafe_allow_html=True)
-                st.button("Ouvrir", icon=":material/arrow_forward:", key=f"acc-mod-{nom}", on_click=_ouvrir,
-                          args=(nom,), width="stretch")
+                # bouton invisible étendu sur toute la tuile : un clic n'importe où l'ouvre (libellé lu au clavier)
+                st.button(f"Ouvrir {nom}", key=f"acc-mod-{nom}", on_click=_ouvrir, args=(nom,), width="stretch")
 
 
 def _navigation(onglets: dict, module: str):
