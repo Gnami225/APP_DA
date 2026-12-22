@@ -71,6 +71,8 @@ ORANGE = "#F29200"
 import theme  # noqa: E402  thème « Plan d'ingénieur » : couleurs, polices, icônes au trait (voir theme.py)
 theme.installer()
 theme.injecter()
+import mosaique  # noqa: E402
+mosaique.injecter()
 
 
 # --------------------------------------------------------------------------- données
@@ -2466,7 +2468,7 @@ def _recherche(user: dict, onglets: dict):
         st.caption(f"Aucun résultat pour « {q} ».")
 
 
-def _accueil(user: dict, onglets: dict, items: list[tuple]):
+def _accueil(user: dict, onglets: dict, items: list[tuple], ctx=None):
     """Page d'accueil : ce qui attend l'utilisateur, puis les modules auxquels il a accès."""
     from datetime import datetime as _dt
     prenom = as_text(user.get("Nom")).split(" ")[0] or "et bienvenue"
@@ -2480,7 +2482,10 @@ def _accueil(user: dict, onglets: dict, items: list[tuple]):
                 f'{mois[d.month - 1]} {d.year} · {len(onglets)} module(s)</div>'
                 f'<div class="h">{salut} {prenom}</div></div>', unsafe_allow_html=True)
     _recherche(user, onglets)
-    if items:
+    en_mosaique = ctx is not None and mosaique.mosaique(ctx, user, onglets, nb_a_valider, _ouvrir, items)
+    if en_mosaique:
+        pass
+    elif items:
         with st.container(border=True, key="carte-afaire"):
             st.markdown('<div class="pwc-afaire">Ce qui vous attend</div>', unsafe_allow_html=True)
             for i, (lib, onglet, etat) in enumerate(items):
@@ -2569,6 +2574,8 @@ def main():
 
     role = user["Rôle"]
     ctx = contexte(user)
+    if not os.environ.get("DA_SANS_FRAGMENT"):
+        mosaique.bandeau(ctx)  # bandeau « en direct » : derniers événements, sur toutes les pages
     # l'acheteur ne saisit pas de DA : il consulte les DA et fait les TCP et les BC (onglet Achats)
     # saisie des DA : administrateurs, chefs de service et demandeurs (N-1) ; l'acheteur et la direction n'en
     # saisissent pas (achats, validations, analyses)
@@ -2619,7 +2626,7 @@ def main():
         module = None
     motion.entree(module or "accueil", anim)  # animation d'entrée seulement quand l'écran change
     if module is None:
-        _accueil(user, onglets, items)
+        _accueil(user, onglets, items, ctx)
         return
     _navigation(onglets, module)
     _bandeau_a_faire([x for x in items if x[1] != module])
