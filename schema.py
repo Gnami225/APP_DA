@@ -135,7 +135,7 @@ TABLES = {
     "SORTIES_VEHICULES": ["ID_Sortie", "N° fiche", "Date sortie", "Heure sortie", "Code_Parc", "Immatriculation",
                           "Type", "Chauffeur", "Service", "Objet", "Itinéraire", "Chantier", "Km départ", "Km retour",
                           "Km parcourus", "Km prévus", "Carburant servi (L)", "Carburant estimé (L)", "Date retour",
-                          "Heure retour", "Statut", "Responsable sécurité", "Visa parc auto", "Visa logistique",
+                          "Heure retour", "Retour déduit", "Écart retour", "Statut", "Responsable sécurité", "Visa parc auto", "Visa logistique",
                           "Visa supply chain", "État retour", "Observations", "Alertes", "Source", "Fichier",
                           "ID_Document", "Saisi par", "Créé le", "Modifié le"],
     "LOG_RAPPORTS": ["ID_Rapport", "Date", "Chantiers", "Compte rendu", "Notes du gestionnaire", "Données",

@@ -5,6 +5,9 @@ le compteur à la sortie et au retour. Le soir, la logistique importe les fiches
 - photo / scan / PDF de la fiche papier → lu par l'IA ;
 - modèle Excel PWC (fiche remplie ou « Registre du soir ») → lu directement.
 Une fiche déjà importée « En mission » est complétée quand la fiche revient avec le retour (km, heure, carburant).
+Fiche de retour jamais transmise : dès qu'une nouvelle sortie du même véhicule arrive, son compteur de départ devient
+le compteur de retour de la course précédente (« Retour déduit »), qui passe « Rentré ». Si la vraie fiche de retour
+arrive ensuite, ses valeurs remplacent la déduction et un écart éventuel est signalé.
 
 Contrôles : véhicule toujours dehors, km retour < km départ, km parcourus bien au-delà du prévu, consommation
 au-dessus de la norme, compteur de départ différent du dernier retour (km non justifiés), visas manquants.
@@ -65,7 +68,10 @@ def charger(ctx) -> pd.DataFrame:
         s[c] = pd.to_numeric(s[c].map(lambda v: None if as_text(v) == "" else to_num(v)), errors="coerce")
     s["ds"] = pd.to_datetime(s["Date sortie"].map(to_date), errors="coerce")
     s["dr"] = pd.to_datetime(s["Date retour"].map(to_date), errors="coerce")
-    for c in ("Statut", "Code_Parc", "Chauffeur", "Objet", "N° fiche", "Immatriculation"):
+    for c in ("Retour déduit", "Écart retour"):
+        if c not in s:
+            s[c] = ""
+    for c in ("Statut", "Code_Parc", "Chauffeur", "Objet", "N° fiche", "Immatriculation", "Retour déduit"):
         s[c] = s[c].map(as_text)
     return s
 
@@ -179,19 +185,65 @@ def alertes(r: dict, hist: pd.DataFrame, norme: float = 0) -> list[str]:
         a.append("date de retour avant la sortie")
     if "Non" in (as_text(r.get("Visa parc auto")), as_text(r.get("Visa logistique"))):
         a.append("visa manquant")
+    if as_text(r.get("Retour déduit")).startswith("Oui"):
+        a.append("retour déduit du départ suivant (fiche de retour non reçue)")
+    ecart = as_text(r.get("Écart retour"))
+    if ecart:
+        a.append(ecart)
     c = as_text(r.get("Code_Parc"))
     if c and ok(kd) and len(hist):
-        h = hist.loc[(hist["Code_Parc"] == c) & hist["Km retour"].notna() & (hist["Statut"] != "Annulée")]
+        h = hist.loc[(hist["Code_Parc"] == c) & (hist["Statut"] != "Annulée")]
         if ds:
             h = h.loc[h["ds"] <= pd.Timestamp(ds)]
         h = h.loc[h["ID_Sortie"] != as_text(r.get("ID_Sortie"))] if "ID_Sortie" in h else h
+        h = h.loc[h["Km départ"].isna() | (h["Km départ"] <= kd + 5)] if len(h) else h  # sorties antérieures
         if len(h):
-            dern = h.sort_values(["ds", "Créé le"]).iloc[-1]["Km retour"]
-            if kd - dern > 5:
-                a.append(f"{kd - dern:,.0f} km non justifiés depuis le dernier retour".replace(",", " "))
-            elif dern - kd > 5:
-                a.append(f"compteur de départ inférieur au dernier retour ({dern:,.0f})".replace(",", " "))
+            prec = h.sort_values(["ds", "Km départ", "Créé le"], na_position="first").iloc[-1]
+            dern = prec["Km retour"]
+            if pd.notna(dern):
+                if kd - dern > 5:
+                    a.append(f"{kd - dern:,.0f} km non justifiés depuis le dernier retour".replace(",", " "))
+                elif dern - kd > 5:
+                    a.append(f"compteur de départ inférieur au dernier retour ({dern:,.0f})".replace(",", " "))
+            # sortie précédente sans retour : elle est close par ce départ (retour déduit), pas d'écart à signaler
     return a
+
+
+def _ouverte(r: dict) -> bool:
+    return (as_text(r.get("Statut")) != "Annulée" and _n(r.get("Km retour")) is None
+            and not to_date(r.get("Date retour")))
+
+
+def chainer(recs: list[dict]) -> list[tuple[str, str, dict]]:
+    """Retours manquants : pour chaque véhicule, une sortie restée ouverte est close par la sortie suivante du même
+    véhicule — le compteur de départ de la suivante devient le compteur de retour de la précédente.
+    Renvoie [(id sortie close, id sortie suivante, valeurs à écrire)]."""
+    par = {}
+    for r in recs:
+        c = as_text(r.get("Code_Parc")).upper()
+        if c and as_text(r.get("Statut")) != "Annulée" and to_date(r.get("Date sortie")):
+            par.setdefault(c, []).append(r)
+    out = []
+    for g in par.values():
+        g.sort(key=lambda r: (to_date(r.get("Date sortie")),
+                              _n(r.get("Km départ")) if _n(r.get("Km départ")) is not None else 1e12,
+                              as_text(r.get("Heure sortie")), as_text(r.get("Créé le"))))
+        for a, b in zip(g, g[1:]):
+            if not _ouverte(a):
+                continue
+            ka, kb = _n(a.get("Km départ")), _n(b.get("Km départ"))
+            if kb is None or (ka is not None and kb < ka):
+                continue  # départ suivant illisible ou compteur incohérent : on laisse la sortie ouverte (alerte)
+            if (ka is not None and kb - ka <= 5 and as_text(a.get("N° fiche")) == as_text(b.get("N° fiche"))
+                    or ka is not None and kb - ka <= 5 and to_date(a.get("Date sortie")) == to_date(b.get("Date sortie"))):
+                continue  # même départ (fiche en double) : rien à déduire
+            db = to_date(b.get("Date sortie"))
+            n = as_text(b.get("N° fiche"))
+            out.append((as_text(a.get("ID_Sortie")), as_text(b.get("ID_Sortie")), {
+                "Km retour": kb, "Date retour": db.isoformat(), "Statut": "Rentré",
+                "Km parcourus": (kb - ka) if ka is not None else "",
+                "Retour déduit": f"Oui : départ suivant du {db:%d/%m/%Y}" + (f" (fiche n° {n})" if n else "")}))
+    return out
 
 
 def _statut(r: dict) -> str:
@@ -285,7 +337,9 @@ def _lire_fichiers(ctx, fichiers) -> tuple[list[dict], list[str]]:
             r = ia.structure(ia.CONTEXTE_PWC + " Tu lis les fiches de sortie de véhicule de la logistique (souvent "
                              "manuscrites, photographiées de travers). Recopie les chiffres exactement (km, heures, "
                              "dates) ; « 49101 » reste 49101. Un champ laissé en pointillés est vide. Un visa est "
-                             "présent s'il y a une signature, des initiales ou un nom dans le cadre.",
+                             "présent s'il y a une signature, des initiales ou un nom dans le cadre. Si la partie retour "
+                             "n'est pas remplie, laisse km_retour, date_retour et heure_retour vides, sans rien "
+                             "deviner : l'application déduit le retour du compteur de départ de la sortie suivante.",
                              [ia.bloc_fichier(f.name, b, max_px=2200),
                               {"type": "text", "text": f"Parc (code : description) :\n{parc_txt}\n\nLis la ou les "
                                                        "fiche(s) de sortie."}], _OUTIL, max_tokens=4000)
@@ -335,19 +389,40 @@ def _import(ctx, s: pd.DataFrame):
         return
     pc = _parc(ctx)
     rows, vus = [], set()
-    for r in S["lignes"]:
-        ex = _existante(s, r)
+    exs = [_existante(s, r) for r in S["lignes"]]
+    sim = {as_text(r["ID_Sortie"]): r for r in s.to_dict("records")} if len(s) else {}
+    for i, (r, ex) in enumerate(zip(S["lignes"], exs)):
+        if ex:
+            sim[ex] = {**sim[ex], **{k: v for k, v in r.items() if as_text(v) != ""}}
+        else:
+            sim[f"#{i}"] = {**r, "ID_Sortie": f"#{i}", "Statut": _statut(r)}
+    deduits, clos = {}, {}
+    for aid, bid, v in chainer(list(sim.values())):
+        a = sim[aid]
+        if bid.startswith("#"):
+            clos[int(bid[1:])] = (f"↩️ clôt la sortie du {fmt_date(to_date(a.get('Date sortie')))} restée sans retour "
+                                  f"(retour {v['Km retour']:,.0f} km)").replace(",", " ")
+        ia_ = int(aid[1:]) if aid.startswith("#") else (exs.index(aid) if aid in exs else None)
+        if ia_ is not None:
+            deduits[ia_] = v
+    for i, (r, ex) in enumerate(zip(S["lignes"], exs)):
+        rc = {**r, **deduits.get(i, {}), "ID_Sortie": ex}  # pour les contrôles ; le retour déduit n'est pas saisi
         kd = _n(r.get("Km départ"))
         cle_d = (r.get("Code_Parc"), to_date(r.get("Date sortie")), round(kd / 10) if kd is not None else None)
         doublon = bool(r.get("Code_Parc")) and cle_d in vus
         vus.add(cle_d)
-        al = alertes(r, s, r.get("norme") or pc.get(r["Code_Parc"], {}).get("norme", 0))
+        al = alertes(rc, s, r.get("norme") or pc.get(r["Code_Parc"], {}).get("norme", 0))
+        if i in deduits:
+            al[al.index("retour déduit du départ suivant (fiche de retour non reçue)")] = (
+                f"↩️ retour déduit du départ suivant : {deduits[i]['Km retour']:,.0f} km".replace(",", " "))
         if r.get("doute"):
             al.insert(0, "⚠️ lecture douteuse")
         if r["Code_Parc"] and r["Code_Parc"] not in pc:
             al.insert(0, "véhicule hors parc")
         if doublon:
             al.insert(0, "⚠️ doublon dans cet import (même véhicule, même jour, même km)")
+        if i in clos:
+            al.insert(0, clos[i])
         rows.append({"✓": not doublon, "Action": "🔄 Compléter" if ex else "➕ Nouvelle", **{c: r.get(c) for c in COLS_EDIT[2:]
                                                                                       if c != "Contrôles"},
                      "Contrôles": " · ".join(al) or "✅", "_ex": ex})
@@ -400,7 +475,8 @@ def enregistrer(ctx, s: pd.DataFrame, lignes: list[dict], existantes: list[str])
     qui, quand = ctx.user.get("Nom", ""), maintenant()
     nouveaux, maj = [], {}
     cols = [c for c in __import__("schema").TABLES[TABLE] if c not in ("ID_Sortie", "Saisi par", "Créé le",
-                                                                         "Modifié le", "Statut", "Alertes")]
+                                                                         "Modifié le", "Statut", "Alertes",
+                                                                         "Retour déduit", "Écart retour")]
     for r, ex in zip(lignes, existantes):
         r = {**r, "Code_Parc": as_text(r.get("Code_Parc")).upper()}
         kd, kr = _n(r.get("Km départ")), _n(r.get("Km retour"))
@@ -411,6 +487,14 @@ def enregistrer(ctx, s: pd.DataFrame, lignes: list[dict], existantes: list[str])
             old = s.loc[s["ID_Sortie"] == ex].iloc[0].to_dict()
             fus = {c: (val[c] if as_text(val[c]) != "" and as_text(val[c]) != "Non" else old.get(c)) for c in cols}
             fus = {k: _propre(v) for k, v in fus.items()}
+            if as_text(old.get("Retour déduit")).startswith("Oui") and _n(r.get("Km retour")) is not None:
+                ded, vrai = _n(old.get("Km retour")), _n(r.get("Km retour"))
+                fus["Retour déduit"], fus["Écart retour"] = "", ""  # la vraie fiche remplace la déduction
+                if ded is not None and abs(vrai - ded) > 5:
+                    fus["Écart retour"] = (f"retour réel {vrai:,.0f} km ≠ départ suivant {ded:,.0f} km "
+                                           f"({ded - vrai:+,.0f} km non justifiés)").replace(",", " ")
+                kd0 = _n(fus.get("Km départ"))
+                fus["Km parcourus"] = (vrai - kd0) if kd0 is not None and vrai >= kd0 else fus.get("Km parcourus")
             fus["Statut"] = _statut({**old, **fus, "Statut": old.get("Statut")})
             fus["Alertes"] = " · ".join(alertes({**fus, "ID_Sortie": ex}, s, pc.get(fus["Code_Parc"], {}).get("norme", 0)))
             maj[ex] = {**fus, "Modifié le": quand}
@@ -418,6 +502,20 @@ def enregistrer(ctx, s: pd.DataFrame, lignes: list[dict], existantes: list[str])
             val["Statut"] = _statut(val)
             val["Alertes"] = " · ".join(alertes(val, s, r.get("norme") or pc.get(val["Code_Parc"], {}).get("norme", 0)))
             nouveaux.append({"ID_Sortie": nouvel_id(10), **val, "Saisi par": qui, "Créé le": quand, "Modifié le": ""})
+    # fiches de retour non transmises : le départ suivant clôt la course précédente
+    base = {as_text(r["ID_Sortie"]): {**r, **maj.get(as_text(r["ID_Sortie"]), {})}
+            for r in s.to_dict("records")} if len(s) else {}
+    base.update({n["ID_Sortie"]: n for n in nouveaux})
+    for aid, _bid, v in chainer(list(base.values())):
+        rec = {**base[aid], **v}
+        rec["Alertes"] = " · ".join(alertes({**rec, "ID_Sortie": aid}, s,
+                                            pc.get(as_text(rec.get("Code_Parc")), {}).get("norme", 0)))
+        nv = next((n for n in nouveaux if n["ID_Sortie"] == aid), None)
+        if nv is not None:
+            nv.update({k: _propre(x) for k, x in v.items()}, Alertes=rec["Alertes"])
+        else:
+            maj[aid] = {**maj.get(aid, {}), **{k: _propre(x) for k, x in v.items()}, "Alertes": rec["Alertes"],
+                        "Modifié le": quand}
     if nouveaux:
         store.append(TABLE, nouveaux)
     if maj:
@@ -430,6 +528,25 @@ def _en_mission(ctx, s: pd.DataFrame):
     if not len(d):
         st.success("Tous les véhicules sortis sont rentrés.")
         return
+    ch_ = chainer(s.to_dict("records"))
+    if ch_:
+        idx = s.set_index("ID_Sortie")
+        st.warning(f"**{len(ch_)} sortie(s) sans fiche de retour** alors que le véhicule est reparti depuis : le "
+                   "compteur de départ suivant donne le retour.", icon="↩️")
+        st.dataframe(pd.DataFrame([{
+            "Code parc": idx.at[a, "Code_Parc"], "Sortie du": idx.at[a, "ds"], "Km départ": idx.at[a, "Km départ"],
+            "Retour déduit (km)": v["Km retour"], "Km parcourus": v["Km parcourus"],
+            "Reparti le": to_date(v["Date retour"])} for a, _b, v in ch_]), hide_index=True, width="stretch",
+            column_config={"Sortie du": st.column_config.DateColumn(format="DD/MM/YYYY"),
+                           "Reparti le": st.column_config.DateColumn(format="DD/MM/YYYY")})
+        if ctx.user.get("Rôle") in ROLES_LOG_SAISIE and st.button(
+                f"↩️ Clôturer ces {len(ch_)} sortie(s) avec le compteur du départ suivant", key="sv-chain"):
+            enregistrer(ctx, s, [], [])
+            st.session_state["sv-msg"] = f"{len(ch_)} sortie(s) clôturée(s) par le départ suivant."
+            st.rerun()
+        d = d.loc[~d["ID_Sortie"].isin([a for a, _b, _v in ch_])]
+        if not len(d):
+            return
     d["Jours dehors"] = d["ds"].map(lambda x: (date.today() - x.date()).days if pd.notna(x) else None)
     graphs.kpis([{"label": "Véhicules en mission", "valeur": str(len(d))},
                  {"label": "Dehors depuis plus d'un jour", "valeur": str(int((d["Jours dehors"] >= 1).sum()))},
@@ -492,7 +609,9 @@ def _table_registre(x: pd.DataFrame) -> pd.DataFrame:
                          "Chauffeur": x["Chauffeur"], "Objet": x["Objet"], "Itinéraire": x["Itinéraire"],
                          "Km départ": x["Km départ"], "Km retour": x["Km retour"], "Km parcourus": x["Km parcourus"],
                          "Carburant (L)": x["Carburant servi (L)"], "Estimé (L)": x["Carburant estimé (L)"],
-                         "Retour": x["dr"].dt.date, "Statut": x["Statut"], "Alertes": x["Alertes"],
+                         "Retour": x["dr"].dt.date,
+                         "Retour déduit": x["Retour déduit"].map(lambda v: "↩️ déduit" if as_text(v).startswith("Oui") else ""),
+                         "Statut": x["Statut"], "Alertes": x["Alertes"],
                          "Fiche": x["ID_Document"]})
 
 
