@@ -239,18 +239,21 @@ def vue_import(ctx, mag: str):
             emp = documents.empreinte(octets)
             if emp in connus:
                 continue
-            if emp in archives:
+            if emp in archives or f"{emp}#1" in archives:
                 st.warning(f"{fu.name} : fiche déjà importée précédemment — ignorée.")
                 continue
-            barre.progress(i / len(fichiers), f"Lecture de {fu.name}… (10 à 30 s par page)")
-            try:
-                d = ia.lire_fiche_stock(fu.name, octets, noms.get(mag, mag))
-                S["fiches"].append({"id": f"F{len(S['fiches']) + 1}", "nom": fu.name, "emp": emp, "octets": octets,
-                                    "data": d})
-            except ia.IAErreur as e:
-                st.error(f"{fu.name} : {e}")
-            except Exception as e:
-                st.error(f"{fu.name} : lecture impossible ({e}).")
+            n_m = len(ia.decouper(fu.name, octets))
+            barre.progress(i / len(fichiers), f"Lecture de {fu.name}"
+                           + (f" : {n_m} pages / parties lues en parallèle…" if n_m > 1 else "… (10 à 30 s)"))
+            # tout le fichier est lu : une lecture par page (PDF) ou par tranche de lignes (Excel / CSV)
+            for k, m in enumerate(ia.lire_par_morceaux(fu.name, octets, ia.lire_fiche_stock, noms.get(mag, mag)), 1):
+                nom_m = fu.name + (f" · {m['libelle']}" if m["libelle"] else "")
+                if "erreur" in m:
+                    st.error(f"{nom_m} : lecture impossible ({m['erreur']}). Réimportez cette page seule.")
+                    continue
+                S["fiches"].append({"id": f"F{len(S['fiches']) + 1}", "nom": nom_m, "emp": emp if n_m == 1 else f"{emp}#{k}",
+                                    "octets": m["octets"], "data": m["data"],
+                                    "fichier": m["nom"]})
         barre.empty()
         S["lignes"] = construire(ctx, mag, S["fiches"], mode)
         S["mode"] = mode
@@ -380,9 +383,10 @@ def enregistrer(ctx, mag: str, fiches: list[dict], sel: list[dict]) -> int:
                                    "Date document": min(dates).isoformat() if dates else "", "Chantier": mag,
                                    "Nom fichier": f["nom"], "Empreinte": f["emp"], "Lu par IA": "Oui",
                                    "Écarts": as_text(d.get("remarques"))[:300]})
-        if documents.configure() and not f["nom"].lower().endswith((".csv",)):
+        vrai_nom = f.get("fichier") or f["nom"]
+        if documents.configure() and not vrai_nom.lower().endswith((".csv",)):
             try:
-                nom, octets, mime = documents.preparer(f["nom"], f["octets"])
+                nom, octets, mime = documents.preparer(vrai_nom, f["octets"])
                 nom = f"Fiche stock {mag} {as_text(d.get('numero_fiche'))} - {nom}".strip()
                 fd["ID Drive"], fd["Lien"] = documents.envoyer(nom, octets, mime, f"{date.today():%Y}/{date.today():%m}",
                                                                f"Fiche de stock {mag}")

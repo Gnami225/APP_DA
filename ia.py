@@ -773,8 +773,103 @@ def lire_fiche_stock(nom: str, contenu: bytes, magasin: str = "") -> dict:
                      "le texte de la ligne est alors l'engin / le bénéficiaire. Marque doute = true quand c'est "
                      "difficile à lire.",
                      [bloc_fichier(nom, contenu, max_px=2200),
-                      {"type": "text", "text": f"Magasin attendu : {magasin or 'inconnu'}. Lis la fiche."}],
-                     _OUTIL_FICHE, max_tokens=8000)
+                      {"type": "text", "text": f"Magasin attendu : {magasin or 'inconnu'}. Lis la fiche en entier, "
+                                               "jusqu'à la dernière ligne (le document peut être une page ou une "
+                                               "partie d'une fiche plus longue : lis tout ce qu'il contient)."}],
+                     _OUTIL_FICHE, max_tokens=16000)
+
+
+# --- documents longs : un appel par page (PDF) ou par tranche de lignes (Excel / CSV), en parallèle
+LIGNES_PAR_TRANCHE = 120  # assez court pour que la réponse de l'IA ne soit jamais coupée
+
+
+def decouper(nom: str, contenu: bytes) -> list[tuple[str, str, bytes]]:
+    """Découpe un fichier en morceaux lisibles en une fois : [(libellé, nom, octets)].
+    PDF : une page = un morceau (chaque page d'une fiche a son propre « à reporter »).
+    Excel / CSV : tranches de 120 lignes, l'en-tête (10 premières lignes) étant répété dans chaque tranche.
+    Image : le fichier tel quel."""
+    bas = nom.lower()
+    if bas.endswith(".pdf"):
+        try:
+            from pypdf import PdfReader, PdfWriter
+            r = PdfReader(io.BytesIO(contenu))
+            n = len(r.pages)
+            if n <= 1:
+                return [("", nom, contenu)]
+            out = []
+            for k, page in enumerate(r.pages, 1):
+                w = PdfWriter()
+                w.add_page(page)
+                b = io.BytesIO()
+                w.write(b)
+                out.append((f"page {k}/{n}", f"{nom[:-4]}_p{k}.pdf", b.getvalue()))
+            return out
+        except Exception:  # noqa: BLE001  PDF illisible par pypdf : on l'envoie entier
+            return [("", nom, contenu)]
+    if bas.endswith((".xlsx", ".xls", ".csv")):
+        import pandas as pd
+        try:
+            if bas.endswith(".csv"):
+                feuilles = {"CSV": pd.read_csv(io.BytesIO(contenu), sep=None, engine="python", header=None)}
+            else:
+                feuilles = pd.read_excel(io.BytesIO(contenu), sheet_name=None, header=None)
+        except Exception:  # noqa: BLE001
+            return [("", nom, contenu)]
+        out = []
+        for fn, f in feuilles.items():
+            f = f.dropna(how="all").dropna(axis=1, how="all")
+            if not len(f):
+                continue
+            tete, corps = f.iloc[:10], f.iloc[10:]
+            if len(corps) <= LIGNES_PAR_TRANCHE:
+                morceaux = [f]
+            else:
+                morceaux = [f.iloc[:10 + LIGNES_PAR_TRANCHE]] + [
+                    pd.concat([tete, corps.iloc[i:i + LIGNES_PAR_TRANCHE]])
+                    for i in range(LIGNES_PAR_TRANCHE, len(corps), LIGNES_PAR_TRANCHE)]
+            for k, m in enumerate(morceaux, 1):
+                lib = (f"{fn} · " if len(feuilles) > 1 else "") + (f"partie {k}/{len(morceaux)}" if len(morceaux) > 1 else "")
+                out.append((lib.strip(" ·"), f"{nom.rsplit('.', 1)[0]}_{fn}_{k}.csv",
+                            m.to_csv(sep=";", index=False, header=False).encode("utf-8")))
+        return out or [("", nom, contenu)]
+    return [("", nom, contenu)]
+
+
+def lire_par_morceaux(nom: str, contenu: bytes, lire, *args, en_parallele: int = 4) -> list[dict]:
+    """Lit chaque morceau du fichier avec `lire(nom, octets, *args)` (4 lectures en parallèle) et renvoie, dans
+    l'ordre : [{"libelle", "nom", "octets", "data"}]. Une page sans « à reporter » reprend le dernier solde de la
+    page précédente. Un morceau en erreur est renvoyé avec "erreur" au lieu de "data"."""
+    from concurrent.futures import ThreadPoolExecutor
+    morceaux = decouper(nom, contenu)
+    try:
+        from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
+        sctx = get_script_run_ctx()
+    except Exception:  # noqa: BLE001
+        add_script_run_ctx, sctx = None, None
+
+    def un(m):
+        if add_script_run_ctx and sctx:
+            import threading
+            add_script_run_ctx(threading.current_thread(), sctx)
+        lib, n, b = m
+        try:
+            return {"libelle": lib, "nom": n, "octets": b, "data": lire(n, b, *args)}
+        except Exception as e:  # noqa: BLE001
+            return {"libelle": lib, "nom": n, "octets": b, "erreur": str(e)}
+    if len(morceaux) == 1:
+        res = [un(morceaux[0])]
+    else:
+        with ThreadPoolExecutor(max_workers=min(en_parallele, len(morceaux))) as ex:
+            res = list(ex.map(un, morceaux))
+    # continuité des soldes d'une page à l'autre
+    prec = None
+    for r in res:
+        d = r.get("data") or {}
+        if d.get("report") in (None, "") and prec is not None and r is not res[0]:
+            d["report"] = prec
+        soldes = [l.get("solde_ecrit") for l in d.get("lignes") or [] if l.get("solde_ecrit") not in (None, "")]
+        prec = soldes[-1] if soldes else (d.get("report") if d.get("report") not in (None, "") else prec)
+    return res
 
 
 _OUTIL_TRANSFERT = {
