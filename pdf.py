@@ -10,7 +10,7 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import (KeepTogether, Image, Paragraph, SimpleDocTemplate, Spacer, Table,
+from reportlab.platypus import (KeepTogether, Image, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table,
                                 TableStyle)
 
 import pandas as pd
@@ -282,13 +282,15 @@ def _bloc_logo(param: dict, max_w=52 * mm):
     return _logo_flowable(max_w=max_w, max_h=18 * mm)  # le logo PWC contient déjà les activités
 
 
-def build_bc_pdf(bc: dict, lignes: list[dict], param: dict, chantier_nom: str = "") -> bytes:
-    """Bon de commande au format PWC : noir sur blanc, 1 page (lignes vides jusqu'à 26)."""
+def build_bc_pdf(bc: dict, lignes: list[dict], param: dict, chantier_nom: str = "", annexe: list[dict] | None = None) -> bytes:
+    """Bon de commande au format PWC : noir sur blanc, 1 page (lignes vides jusqu'à 26).
+    Statut « Estimatif » : BC à prix estimés (tarification IA), mention non contractuelle et annexe des sources."""
     buf = io.BytesIO()
     numero = as_text(bc.get("N° BC"))
     statut = as_text(bc.get("Statut"))
     societe = as_text(param.get("Nom Société")) or "PUBLIC WORK CONTRACTOR (PWC)"
-    avert = {"Annulé": "BC ANNULÉ", "Rejeté": "BC REJETÉ", "Émis": "EN ATTENTE DE VALIDATION"}.get(statut, "")
+    avert = {"Annulé": "BC ANNULÉ", "Rejeté": "BC REJETÉ", "Émis": "EN ATTENTE DE VALIDATION",
+             "Estimatif": "PRIX ESTIMÉS — DOCUMENT INTERNE NON CONTRACTUEL"}.get(statut, "")
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=12 * mm, rightMargin=12 * mm,
                             topMargin=11 * mm, bottomMargin=12 * mm, title=numero or "Bon de commande", author=societe)
     cw = [50 * mm, 27 * mm, 18 * mm, 12 * mm, 13 * mm, 20 * mm, 11 * mm, 11 * mm, 24 * mm]   # 186 mm
@@ -304,7 +306,7 @@ def build_bc_pdf(bc: dict, lignes: list[dict], param: dict, chantier_nom: str = 
     dat.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, 0), 0.8, GRID), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
     ch = as_text(bc.get("Chantier"))
     head = Table([
-        [_bloc_logo(param), _p("BON DE COMMANDE", "bc_t"), num],
+        [_bloc_logo(param), _p("BON DE COMMANDE ESTIMATIF" if statut == "Estimatif" else "BON DE COMMANDE", "bc_t"), num],
         [soc, _p(f"<b>CHANTIER :</b>   {chantier_nom or ch}" + (f" ({ch})" if chantier_nom and chantier_nom != ch else ""),
                  "bc_l"), dat],
         [_p(f"Tél : {as_text(param.get('Téléphone'))}", "bc_l"),
@@ -367,6 +369,8 @@ def build_bc_pdf(bc: dict, lignes: list[dict], param: dict, chantier_nom: str = 
         visa = f"Signature\n\nValidé par {as_text(bc.get('Validé par'))}\nle {fmt_date(bc.get('Date validation'))}"
     elif statut == "Émis":
         visa = "Signature\n\nEn attente de validation"
+    elif statut == "Estimatif":
+        visa = "Document interne\n\nPrix estimés avant consultation\ndes fournisseurs"
     p_visa = (_cachet_direction(bc, "VALIDÉ", "bc_i") if statut == "Validé" and as_text(bc.get("Validé en tant que"))
               else _p(visa, "bc_i"))
     cond = _p(f"<b>Conditions de règlement :</b> {as_text(bc.get('Condition règlement'))}", "bc_l")
@@ -399,6 +403,21 @@ def build_bc_pdf(bc: dict, lignes: list[dict], param: dict, chantier_nom: str = 
         ("VALIGN", (0, 1), (1, nt - 1), "TOP"),
     ]))
     story.append(pied)
+    if annexe:  # BC estimatif : d'où vient chaque prix
+        story += [PageBreak(), _p("ANNEXE — ORIGINE DES PRIX ESTIMÉS", "bc_t"), Spacer(1, 3 * mm),
+                  _p("Historique : prix d'achat PWC (actualisé au-delà d'un an). IA · analogie : déduit d'achats PWC "
+                     "d'articles proches. IA · web : prix relevés sur internet en Côte d'Ivoire, convertis en FCFA HT. "
+                     "Saisie acheteur : prix corrigé à la main.", "bc_l"), Spacer(1, 3 * mm)]
+        ca = [52 * mm, 20 * mm, 28 * mm, 24 * mm, 16 * mm, 46 * mm]
+        rows = [[_p(h, "th") for h in ("ARTICLE", "PRIX HT", "FOURCHETTE", "SOURCE", "CONFIANCE", "JUSTIFICATION / LIENS")]]
+        for a in annexe:
+            liens = " ".join(as_text(a.get("Liens")).split()[:3])
+            rows.append([_p(a.get("Désignation"), "bc_l"), _p(a.get("Prix"), "bc_r"), _p(a.get("Fourchette"), "bc_c"),
+                         _p(a.get("Source"), "bc_c"), _p(a.get("Confiance"), "bc_c"),
+                         _p((as_text(a.get("Détail"))[:300] + (" " + liens if liens else "")).strip(), "bc_l")])
+        t = Table(rows, colWidths=ca, repeatRows=1)
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.6, GRID), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+        story.append(t)
     pied_page = _pied_pwc(societe, numero, avert)
     doc.build(story, onFirstPage=pied_page, onLaterPages=pied_page)
     return buf.getvalue()

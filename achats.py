@@ -174,6 +174,8 @@ def onglet_achats(ctx):
     vues = {"📋 À faire": pilotage.vue_a_faire, "Demandes d'achat (DA)": _vue_da}
     if ctx.user["Rôle"] == "Admin":  # sourcing (recherche web, le plus coûteux) : administrateurs uniquement
         vues["🔎 Sourcing"] = sourcing.vue_sourcing
+    import tarif_ia
+    vues["💡 Tarification IA"] = tarif_ia.vue
     vues.update({"Tableaux comparatifs (TCP)": _vue_tcp, "Bons de commande": _vue_bc,
                  "📄 Liste des BC": _vue_liste_bc})
     if ctx.user["Rôle"] != "Acheteur":  # acheteur : DA, TCP et BC
@@ -852,6 +854,13 @@ def _vue_bc(ctx):
     grille.insert(grille.columns.get_loc("Prix unitaire HT"), "Meilleur prix passé", [x["Meilleur prix"] for x in refs_l])
     grille.insert(grille.columns.get_loc("Prix unitaire HT"), "Meilleur 12 mois", [x["Meilleur 12 mois"] for x in refs_l])
     grille.insert(grille.columns.get_loc("Prix unitaire HT"), "Prix moyen passé", [x["Prix moyen"] for x in refs_l])
+    est = ctx.load("ESTIMATIONS")  # BC estimatif (tarification IA) de cette DA : repère de négociation
+    if len(est):
+        est = est.sort_values("Créé le").drop_duplicates(subset=["ID_Ligne_DA"], keep="last")
+        pe = dict(zip(est["ID_Ligne_DA"].map(as_text), est["PU estimé HT"].map(to_num)))
+        if any(i in pe for i in grille["ID"]):
+            grille.insert(grille.columns.get_loc("Prix unitaire HT"), "Estimé IA",
+                          [fmt_montant(pe[i]) if pe.get(i) else "" for i in grille["ID"]])
     if t:  # seules les lignes attribuées à ce fournisseur dans le TCP sont cochées
         grille["Inclure"] = grille["ID"].map(lambda i: i in prix_tcp)
     if lu:  # consigne de l'IA : lignes à exclure / à inclure
@@ -860,7 +869,7 @@ def _vue_bc(ctx):
     ed = st.data_editor(
         grille, hide_index=True, width="stretch", key=f"bc-grille-{k}-{st.session_state.get(cle_ia + '-v', 0)}",
         disabled=["Désignation", "Reste DA", "Dernier prix", "Meilleur prix passé", "Meilleur 12 mois",
-                  "Prix moyen passé"],
+                  "Prix moyen passé", "Estimé IA"],
         column_config={"ID": None, "Code Article": None,
                        "Inclure": st.column_config.CheckboxColumn("✓", width="small"),
                        "Unité": st.column_config.SelectboxColumn(options=sorted(set(COLISAGES) | set(grille["Unité"]))),

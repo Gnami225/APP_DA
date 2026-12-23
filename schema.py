@@ -34,6 +34,10 @@ TABLES = {
     "CONDITIONS_REGLEMENT": ["Condition"],
     "FOURNISSEURS": ["Code Fournisseur", "Nom", "Contact", "Téléphone", "Email", "NCC", "Adresse", "Actif",
                      "Spécialités", "Statut", "Pays", "Ville", "Site web", "Source", "Ajouté le"],
+    "ESTIMATIONS": ["ID_Estimation", "N° Estimation", "Date", "ID_DA", "N° DA", "Chantier", "Fournisseur pressenti",
+                    "ID_Ligne_DA", "N° Ligne", "Code Article", "Désignation", "Référence", "Unité", "Quantité",
+                    "PU estimé HT", "Prix bas", "Prix haut", "TVA %", "Montant HT", "Source", "Confiance", "Détail",
+                    "Liens", "Clé prix", "Actualisation %/an", "Total TTC", "Observations", "Créé par", "Créé le"],
     "BC": ["ID_BC", "N° BC", "Date BC", "ID_DA", "N° DA", "Chantier", "Code Parc", "Magasin", "Fournisseur",
            "Condition règlement", "Total HT", "Taux TVA", "Montant TVA", "Total TTC", "Statut", "Acheteur",
            "Validé par", "Date validation", "Motif rejet", "ID_TCP", "N° TCP", "Observations", "Créé le",
@@ -169,7 +173,7 @@ ROLES_LOG = {"Logistique", "Admin"}
 ROLES_LOG_SAISIE = ROLES_LOG | {"Pointeur"}
 ROLES_LOG_VUE = ROLES_LOG_SAISIE | {"Direction"}
 ROLES_PIECES_EDIT = ROLES_LOG  # pièces administratives : Logistique et Admin modifient, la Direction consulte
-TABLES_A_LA_DEMANDE = ("LOG_JOURNAL", "LOG_ETATS", "LOG_RAPPORTS", "SORTIES_VEHICULES")
+TABLES_A_LA_DEMANDE = ("LOG_JOURNAL", "LOG_ETATS", "LOG_RAPPORTS", "SORTIES_VEHICULES", "ESTIMATIONS")
 # suivi des travaux : réservé aux conducteurs de travaux (leur(s) chantier(s)), au directeur technique et aux
 # administrateurs (tous les chantiers)
 ROLES_TRAVAUX_SAISIE = {"Conducteur de travaux", "Directeur technique", "Admin"}
@@ -190,6 +194,8 @@ STATUTS_LIVRAISON = ["Non livré", "Partiel", "Livré"]
 STATUTS_TCP = ["Établi", "BC partiel", "BC émis", "Abandonné"]
 
 PARAMETRES_DEFAUT = {  # valeurs initiales, modifiables dans Administration > Paramètres
+    "Tarification IA : actualisation des prix (%/an)": "2",
+    "Tarification IA : validité d'un prix web (jours)": "30",
     "Nom Société": "PUBLIC WORK CONTRACTOR (PWC)",
     "Adresse": "2 Plateaux Vallon - Rue des Jardins, 26 BP 263 Abidjan 26",
     "Téléphone": "27 22 46 44 41 / 01 40 70 64 06",

@@ -341,23 +341,26 @@ def vue_import(ctx, mag: str):
     st.caption(f"{len(sel)} ligne(s) cochée(s) : **{nb['Courant']}** mettent à jour le stock, **{nb['Historique']}** "
                "en historique (statistiques)." + (f" Hors catalogue (suivis sous leur libellé) : {', '.join(hors)}."
                                                  if hors else ""))
-    # stock négatif après import ?
+    # stock de départ automatique (première apparition) et régularisations : le stock ne descend jamais sous 0
     st_act = magasin.stock(ctx, mag)
-    dispo = dict(zip(st_act["cle"], st_act["Stock"])) if len(st_act) else {}
-    proj = dict(dispo)
-    for l in sorted([l for l in sel if l["Statut"] == "Courant"], key=lambda l: l["Date"]):
+    proj = dict(zip(st_act["cle"], st_act["Stock"])) if len(st_act) else {}
+    auto = []
+    for l in sorted([l for l in sel if l["Statut"] == "Courant"],
+                    key=lambda l: (l["Date"], 0 if l["Mouvement"] == "Stock initial" else 1)):
         k = magasin._cle(l["Code Article"], l["Désignation"], l["Référence"])
         if l["Mouvement"] == "Inventaire":
             proj[k] = l["Quantité"]
-        else:
-            proj[k] = proj.get(k, 0.0) + (l["Quantité"] if l["Mouvement"] in ("Entrée", "Stock initial") else
-                                          -l["Quantité"])
-    lib = {magasin._cle(l["Code Article"], l["Désignation"], l["Référence"]):
-           f"{l['Désignation']} {l['Référence']}".strip() for l in sel}
-    neg = [f"{lib.get(k, k)} ({v:g})" for k, v in proj.items() if v < -1e-6]
-    if neg:
-        st.warning("Stock négatif après import (sorties sans stock de départ ?) : " + ", ".join(neg[:8])
-                   + ". Ajoutez la fiche précédente, un inventaire, ou passez ces lignes en Historique.")
+            continue
+        dep = depart(proj, k, l)
+        if dep:
+            auto.append(f"{l['Désignation']} {l['Référence']}".strip() + f" (+{dep[1]:g}, "
+                        + ("départ" if dep[0] == "Stock initial" else "régularisation") + ")")
+            proj[k] = proj.get(k, 0.0) + dep[1]
+        proj[k] = proj.get(k, 0.0) + (l["Quantité"] if l["Mouvement"] in ("Entrée", "Stock initial") else -l["Quantité"])
+    if auto:
+        st.info(f"Stock de départ fixé automatiquement pour {len(auto)} article(s) (première apparition dans ce "
+                "magasin, ou sortie supérieure au stock connu) — le stock ne descend jamais sous 0 : "
+                + ", ".join(auto[:10]) + (" …" if len(auto) > 10 else "") + ".")
     a, b = st.columns([1, 1])
     if a.button(f"✅ Enregistrer {len(sel)} mouvement(s)", type="primary", disabled=not sel, key=f"{cle}-go"):
         n = enregistrer(ctx, mag, S["fiches"], sel)
@@ -367,6 +370,32 @@ def vue_import(ctx, mag: str):
     if b.button("Tout effacer", key=f"{cle}-raz"):
         st.session_state.pop(cle, None)
         st.rerun()
+
+
+def depart(theo: dict, k: str, l: dict) -> tuple[str, float, str] | None:
+    """Le stock ne descend jamais sous 0. Avant un mouvement courant d'une fiche :
+    - article jamais vu dans ce magasin (première apparition) : si la ligne porte un solde écrit, ce solde fixe le
+      stock (stock de départ = solde + sortie, ou solde − entrée) ; sinon le stock de départ couvre juste la sortie ;
+    - article suivi dont la sortie dépasse le stock connu : régularisation qui ramène le stock à 0 après la sortie.
+    Renvoie (type de mouvement, quantité, motif) à enregistrer AVANT la ligne, ou None."""
+    if l["Mouvement"] in ("Inventaire", "Stock initial"):
+        return None
+    q, dispo = float(l["Quantité"]), theo.get(k)
+    sortie = l["Mouvement"] not in ("Entrée",)
+    solde = l.get("Solde fiche")
+    if dispo is None:  # première apparition
+        if solde is not None:
+            init = float(solde) + (q if sortie else -q)
+            if init > 1e-9:
+                return "Stock initial", init, f"Première apparition : stock de départ déduit du solde écrit ({solde:g})"
+        if sortie and q > 0:
+            return "Stock initial", q, "Première apparition : stock de départ égal à la sortie (aucun stock connu)"
+        return None
+    if sortie and q > dispo + 1e-9:
+        manque = q - max(dispo, 0.0)
+        return "Ajustement inventaire", manque, (f"Régularisation automatique : sortie de {q:g} pour {dispo:g} en stock "
+                                                 "(le stock ne descend pas sous 0)")
+    return None
 
 
 def enregistrer(ctx, mag: str, fiches: list[dict], sel: list[dict]) -> int:
@@ -422,6 +451,12 @@ def enregistrer(ctx, mag: str, fiches: list[dict], sel: list[dict]) -> int:
                 rows.append(magasin._mvt(ctx, mag, "Ajustement inventaire", l, ecart, **commun))
             theo[k] = l["Quantité"]
             continue
+        if not hist:
+            dep = depart(theo, k, l)
+            if dep:
+                rows.append(magasin._mvt(ctx, mag, dep[0], l, dep[1], **{**commun, "Motif": dep[2], "Code_Parc": "",
+                                                                          "Bénéficiaire": "", "Solde fiche": ""}))
+                theo[k] = theo.get(k, 0.0) + dep[1]
         rows.append(magasin._mvt(ctx, mag, l["Mouvement"], l, l["Quantité"], **commun))
         if not hist:
             theo[k] = theo.get(k, 0.0) + (l["Quantité"] if l["Mouvement"] in ("Entrée", "Stock initial")
