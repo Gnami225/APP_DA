@@ -554,3 +554,64 @@ Principe : on travaille sur fiches (papier ou Excel) dans la journée, et on imp
 - **Navigation** : la barre des modules reste en haut de l'écran en faisant défiler les longues pages.
 - **Téléphone** : en-tête sur une ligne (logo, actualiser, quitter) ; menu des modules et sous-menus en bandes qui défilent au doigt ; cibles tactiles d'au moins 44 px.
 - **Mouvement** : jetons de courbes et de durées par type d'interaction (entrées en ease-out 180–320 ms, déplacements en ease-in-out, chargements linéaires, survol 150 ms sur souris uniquement, aucune animation sur le focus clavier, plus de rebond au clic) ; arrivée sur un module ramenée de 1,5 s à 0,6 s, formulaire de connexion utilisable en 0,46 s au lieu de 1 s. « Réduire les animations » du téléphone reste respecté, et l'administrateur peut toujours tout couper.
+
+## Mise à jour — accueil en poste de pilotage (sans image)
+- Nouveau fichier `mosaique.py` (le `pilotage.py` existant n'est pas modifié).
+- **Accueil en mosaïque** : grande tuile des DA (avec courbe des 14 derniers jours), tuiles de chiffres selon les droits (BC à valider, gasoil en cuve et autonomie, engins et véhicules en mission, pièces administratives, avancement des chantiers, ruptures de stock). Un clic sur une tuile ouvre le module au bon endroit.
+- **Fil de la journée** : les événements du jour, horodatés (DA émises ou validées, BC, réceptions, sorties et retours de véhicules, journaux de chantier). « Ce qui vous attend » est intégré à la mosaïque.
+- **Bandeau « en direct »** sous l'en-tête, sur toutes les pages : les derniers événements défilent (pause au survol).
+- **Thème de nuit « salle de contrôle »** : coins de visée, chiffres cyan, un balayage lumineux à l'arrivée.
+- Mouvement : cascade d'arrivée, chiffres qui défilent, courbes et barres qui se tracent ; tout s'arrête si le téléphone demande de réduire les animations.
+
+## Mise à jour — fiches de stock longues lues en entier
+- Un PDF de plusieurs pages est lu **page par page** (chaque page de fiche a son « à reporter »), 4 pages en parallèle ; un Excel / CSV long est lu par tranches de 120 lignes (l'en-tête est répété). Avant, seule la première page était prise (≈ 26 lignes).
+- Une page dont le report est illisible reprend le dernier solde de la page précédente ; l'application recalcule les soldes page par page et signale les écarts.
+- Une page en erreur est signalée seule ; les autres sont gardées. Chaque page est archivée dans Drive comme une fiche.
+
+## Mise à jour — Achats › 💡 Tarification IA (BC estimatif)
+- Nouveau fichier `tarif_ia.py` ; nouvelle table **ESTIMATIONS** (créée automatiquement) ; 2 paramètres dans Administration › Paramètres : « Tarification IA : actualisation des prix (%/an) » (**2** par défaut) et « Tarification IA : validité d'un prix web (jours) » (30).
+- Sur une DA validée, chaque ligne reçoit un prix HT en FCFA : historique d'achat PWC (actualisé de 2 %/an au-delà d'un an), sinon estimation IA par analogie avec les achats proches et prix relevés sur internet en Côte d'Ivoire (sources citées, réutilisées 30 jours). Fourchette, source et niveau de confiance par ligne ; l'acheteur corrige avant de générer.
+- PDF « BON DE COMMANDE ESTIMATIF » (mention « prix estimés — document interne non contractuel ») avec une annexe d'origine des prix. Il sert au budget ; la commande réelle passe ensuite par le TCP.
+- Dans « Bons de commande », une colonne « Estimé IA » rappelle le prix estimé de chaque ligne ; l'onglet Tarification IA mesure la précision des estimations (écart avec les prix réellement commandés).
+
+## Mise à jour — le stock ne descend jamais sous 0 (import des fiches)
+- Première apparition d'un article dans un magasin : si la ligne porte un solde écrit, il fixe le stock de départ ; sinon un « Stock initial » égal à la sortie est créé (le stock tombe à 0, pas en dessous).
+- Article déjà suivi dont la sortie dépasse le stock connu : « Ajustement inventaire » automatique du manque, avec le motif « Régularisation automatique ».
+- L'alerte « Stock négatif après import » est remplacée par une information listant les stocks de départ créés.
+
+## Mise à jour — saisie des DA simplifiée (techniciens de chantier)
+- Un seul champ « Article » : on écrit l'article comme on le dit ; l'app propose les articles du catalogue (touchez le bon), sinon l'article est demandé tel qu'écrit. Plus d'option « Ajouter » cachée.
+- Plus aucun champ effacé sur une erreur : le message s'affiche sous le champ concerné. Après un ajout, seuls l'article, la quantité, la référence et l'unité se vident ; l'engin et l'usage restent pour enchaîner.
+- Usage : boutons rapides (Entretien, Réparation, Travaux chantier, Consommable, Outillage, Sécurité / EPI).
+- Confirmation « Article ajouté : … » et liste « Articles de la DA (n) » juste en dessous.
+- Brouillon : la DA en cours est enregistrée (table BROUILLONS_DA, créée automatiquement) ; après un rechargement de page, l'app propose « Reprendre ma DA en cours ». Le brouillon est vidé à l'envoi.
+- La photo de la fiche de DA papier est proposée en premier.
+- Même saisie pour « Ajouter un article » dans la modification d'une DA.
+- **Référence obligatoire** pour un article saisi (message sous le champ, rien n'est effacé) ; un article choisi dans le catalogue garde la référence du catalogue.
+
+## Valeur du stock : prix réels + valeur complète estimée
+
+- **Valeur sur prix réels** : stock × prix moyen d'achat pondéré (achats aberrants écartés). La part du stock couverte est affichée, par exemple « calculée sur 2 des 7 articles (29 %) ».
+- **Valeur complète estimée** : tous les articles en stock. Pour un article sans historique d'achat, on retient dans l'ordre :
+  1. un prix saisi à la main (sans date d'expiration) ;
+  2. une estimation IA de moins de 90 jours ;
+  3. un prix de BC estimatif de moins de 90 jours.
+- Ce qui est affiché :
+  - la part estimée, en montant et en pourcentage ;
+  - une fourchette basse – haute ;
+  - le nombre d'articles encore sans aucun prix (comptés à 0).
+- **Inclure le matériel** : un interrupteur pour compter ou non les engins et le matériel durable (tractopelle, château d'eau, dokas, étais…).
+- **Estimer les prix manquants par l'IA** (Admin, Logistique) : l'IA utilise les achats similaires et peut chercher les prix sur le web.
+- **Prix saisi** à la main (Admin, Logistique, Magasinier) : dans « Détail de la valorisation par article ». Ce détail se filtre (sans prix réel, sans aucun prix, confiance faible) et s'exporte en Excel.
+- Nouvel onglet créé automatiquement : `PRIX_VALORISATION`.
+- Les tableaux de bord (Supply, Pilotage stock) affichent la valeur sur prix réels, accompagnée de la couverture et de la valeur complète estimée.
+
+## Filtres sur tous les tableaux
+
+- Chaque tableau de consultation d'au moins 6 lignes a un bouton **Filtrer** (fichier `filtres.py`, branché dans `app.py`). Ce bouton propose :
+  - une recherche dans tout le tableau (plusieurs mots possibles) ;
+  - des cases à choix multiples pour les colonnes à valeurs répétées (statut, chantier, fournisseur, unité…) ;
+  - une plage de valeurs pour les colonnes de nombres, une plage de dates pour les colonnes de dates ;
+  - le bouton « Effacer les filtres ».
+- Le nombre de lignes affichées est indiqué (« 12 / 85 lignes »), ainsi que le nombre de filtres actifs (« Filtrer (2) »).
+- Les grilles de **saisie** (tableaux modifiables) ne sont pas filtrées : masquer des lignes pendant une modification risquerait d'en perdre à l'enregistrement. Elles gardent leur recherche et leurs segments existants.
