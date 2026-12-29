@@ -34,6 +34,7 @@ TABLES = {
     "CONDITIONS_REGLEMENT": ["Condition"],
     "FOURNISSEURS": ["Code Fournisseur", "Nom", "Contact", "Téléphone", "Email", "NCC", "Adresse", "Actif",
                      "Spécialités", "Statut", "Pays", "Ville", "Site web", "Source", "Ajouté le"],
+    "BROUILLONS_DA": ["ID_Brouillon", "Contenu", "Nb articles", "Modifié le"],
     "ESTIMATIONS": ["ID_Estimation", "N° Estimation", "Date", "ID_DA", "N° DA", "Chantier", "Fournisseur pressenti",
                     "ID_Ligne_DA", "N° Ligne", "Code Article", "Désignation", "Référence", "Unité", "Quantité",
                     "PU estimé HT", "Prix bas", "Prix haut", "TVA %", "Montant HT", "Source", "Confiance", "Détail",
@@ -173,7 +174,7 @@ ROLES_LOG = {"Logistique", "Admin"}
 ROLES_LOG_SAISIE = ROLES_LOG | {"Pointeur"}
 ROLES_LOG_VUE = ROLES_LOG_SAISIE | {"Direction"}
 ROLES_PIECES_EDIT = ROLES_LOG  # pièces administratives : Logistique et Admin modifient, la Direction consulte
-TABLES_A_LA_DEMANDE = ("LOG_JOURNAL", "LOG_ETATS", "LOG_RAPPORTS", "SORTIES_VEHICULES", "ESTIMATIONS")
+TABLES_A_LA_DEMANDE = ("LOG_JOURNAL", "LOG_ETATS", "LOG_RAPPORTS", "SORTIES_VEHICULES", "ESTIMATIONS", "BROUILLONS_DA")
 # suivi des travaux : réservé aux conducteurs de travaux (leur(s) chantier(s)), au directeur technique et aux
 # administrateurs (tous les chantiers)
 ROLES_TRAVAUX_SAISIE = {"Conducteur de travaux", "Directeur technique", "Admin"}

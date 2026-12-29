@@ -827,17 +827,227 @@ def _raz_ia_da():
     st.session_state["ia-da-v"] = st.session_state.get("ia-da-v", 0) + 1
 
 
+# =========================================================================== saisie d'un article (DA)
+USAGES_RAPIDES = ["Entretien", "Réparation", "Travaux chantier", "Consommable", "Outillage", "Sécurité / EPI"]
+
+
+@st.cache_resource(show_spinner=False, max_entries=2)
+def _index_articles(version: int) -> list[tuple]:
+    """Catalogue prêt pour la recherche : [(code, désignation, référence, colisage, mots normalisés)]."""
+    import re
+    cat, _ = _catalogue(version)
+    out = []
+    for c, a in cat.items():
+        d, r = as_text(a.get("Désignation")), as_text(a.get("Référence"))
+        out.append((c, d, r, as_text(a.get("Colisage")), re.findall(r"[A-Z0-9/.]+", _sans_accent(f"{d} {r}"))))
+    return out
+
+
+def chercher_articles(texte: str, n: int = 6) -> list[tuple]:
+    """Articles du catalogue qui ressemblent à ce que le technicien a écrit (début de mot, chiffres, fautes)."""
+    import difflib, re
+    q = [m for m in re.findall(r"[A-Z0-9/.]+", _sans_accent(texte)) if len(m) > 1 or m.isdigit()]
+    if not q:
+        return []
+    res = []
+    for c, d, r, col, toks in _index_articles(version_donnees()):
+        score = 0.0
+        for m in q:
+            if m in toks:
+                score += 1
+            elif any(t.startswith(m) for t in toks):
+                score += .8
+            elif not m.isdigit() and difflib.get_close_matches(m, toks, n=1, cutoff=.8):
+                score += .6
+        if score:
+            res.append((score / len(q) + (.05 if r else 0) * 0, c, d, r, col))
+    res.sort(key=lambda x: (-x[0], x[2], x[3]))
+    return [x[1:] for x in res if x[0] >= .5][:n]
+
+
+def _sa_cle(prefix: str, k: str) -> str:
+    return f"{prefix}-sa-{k}"
+
+
+def _sa_prendre(prefix: str, code: str):
+    a = catalogue().get(code, {})
+    st.session_state[_sa_cle(prefix, "code")] = code
+    st.session_state[_sa_cle(prefix, "txt")] = as_text(a.get("Désignation"))
+    st.session_state[_sa_cle(prefix, "ref")] = as_text(a.get("Référence"))
+    if as_text(a.get("Colisage")) in COLISAGES:
+        st.session_state[_sa_cle(prefix, "col")] = as_text(a.get("Colisage"))
+    st.session_state.pop(_sa_cle(prefix, "err"), None)
+
+
+def _sa_lacher(prefix: str):
+    st.session_state.pop(_sa_cle(prefix, "code"), None)
+
+
+def _sa_usage(prefix: str):
+    u = st.session_state.get(_sa_cle(prefix, "pill"))
+    if u:
+        st.session_state[_sa_cle(prefix, "usage")] = u
+        st.session_state[_sa_cle(prefix, "pill")] = None
+
+
+def _sa_ajouter(prefix: str, cible: str):
+    """Ajoute l'article à la liste ; en cas d'erreur, RIEN n'est effacé (message sous le champ concerné)."""
+    import recodage
+    g = lambda k, d=None: st.session_state.get(_sa_cle(prefix, k), d)
+    des = " ".join(as_text(g("txt", "")).upper().split())
+    ref = " ".join(as_text(g("ref", "")).upper().split())
+    qte = float(g("qte", 0) or 0)
+    usage = as_text(g("usage", "")).strip()
+    err = {}
+    if not des:
+        err["txt"] = "Écrivez l'article à demander."
+    if qte <= 0:
+        err["qte"] = "Indiquez une quantité supérieure à 0."
+    if not usage:
+        err["usage"] = "Indiquez l'usage (touchez un bouton rapide ou écrivez-le)."
+    if err:
+        st.session_state[_sa_cle(prefix, "err")] = err
+        return
+    code = g("code") or ""
+    a = catalogue().get(code, {}) if code else {}
+    if code and (as_text(a.get("Désignation")) != des or as_text(a.get("Référence")) != ref):
+        code = ""  # le technicien a modifié le libellé repris : article hors catalogue
+    if not code:  # libellé identique à un article du catalogue : rattaché tout seul
+        code = next((c for c, d, r, _col, _t in _index_articles(version_donnees()) if d == des and r == ref), "")
+    ligne = {"Code Article": code, "Désignation": des, "Référence": ref,
+             "Code_Parc": recodage.resoudre(load, g("parc") or ""), "Colisage": g("col") or "Unité",
+             "Quantité": qte, "Usage": usage}
+    st.session_state.setdefault(cible, []).append(ligne)
+    # on vide l'article, la référence, la quantité et l'unité ; l'engin et l'usage restent pour enchaîner
+    for k in ("txt", "ref", "code", "err"):
+        st.session_state.pop(_sa_cle(prefix, k), None)
+    st.session_state[_sa_cle(prefix, "qte")] = 1.0
+    st.session_state[_sa_cle(prefix, "col")] = "Unité"  # l'unité suit l'article : repart à « Unité »
+    st.session_state[_sa_cle(prefix, "ok")] = f"{des}{' · ' + ref if ref else ''} — {qte:g} {ligne['Colisage']}"
+    if cible == "lignes":
+        brouillon_sauver()
+
+
+def saisir_article(prefix: str, cible: str):
+    """Saisie simple d'un article : on écrit l'article comme on le dit, l'app propose le catalogue ; hors
+    catalogue, on garde le texte tel quel (aucun « ajouter » caché). Les champs ne s'effacent jamais sur une erreur."""
+    import recodage
+    k = lambda x: _sa_cle(prefix, x)
+    st.session_state.setdefault(k("qte"), 1.0)
+    st.session_state.setdefault(k("col"), "Unité")
+    err = st.session_state.get(k("err")) or {}
+    ok = st.session_state.pop(k("ok"), None)
+    if ok:
+        st.success(f"Article ajouté : **{ok}**. Saisissez le suivant ou soumettez la DA plus bas.", icon="✅")
+
+    def erreur(ch):
+        if ch in err:
+            st.markdown(f'<div style="color:#B42318;font-size:.86rem;margin:-.4rem 0 .5rem">⚠ {err[ch]}</div>',
+                        unsafe_allow_html=True)
+
+    code = st.session_state.get(k("code"))
+    txt = st.text_input("Article", key=k("txt"), placeholder="Écrivez l'article comme vous le dites : « filtre "
+                        "gasoil », « ciment », « disque à couper 230 »…",
+                        help="Pas besoin du code : écrivez l'article, l'app propose ceux du catalogue. S'il n'y est "
+                             "pas, il est demandé tel que vous l'avez écrit.")
+    erreur("txt")
+    if code:
+        a = catalogue().get(code, {})
+        c1, c2 = st.columns([5, 1])
+        c1.caption(f"✓ Article du catalogue **{code}** · {as_text(a.get('Désignation'))} "
+                   f"{as_text(a.get('Référence'))}".strip())
+        c2.button("Changer", key=k("lacher"), on_click=_sa_lacher, args=(prefix,))
+    elif as_text(txt).strip():
+        props = chercher_articles(txt)
+        if props:
+            st.caption("Dans le catalogue — touchez le bon article, ou continuez pour garder votre texte :")
+            for i, (c, d, r, col) in enumerate(props):
+                st.button(f"{d}{' · ' + r if r else ''}{' · ' + col if col else ''}", key=k(f"p{i}-{c}"),
+                          on_click=_sa_prendre, args=(prefix, c), width="stretch")
+        else:
+            st.caption("Pas trouvé dans le catalogue : l'article sera demandé tel que vous l'avez écrit.")
+    a1, a2, a3 = st.columns([1, 1, 2])
+    a1.number_input("Quantité", min_value=0.0, step=1.0, key=k("qte"))
+    with a1:
+        erreur("qte")
+    a2.selectbox("Unité", COLISAGES, key=k("col"))
+    a3.text_input("Référence (facultatif)", key=k("ref"), placeholder="Ex. 6205-2RS, HA12, 315/80 R22.5")
+    engins = recodage.etiquettes(load)
+    st.selectbox("Engin concerné (facultatif)", list(engins), index=None, accept_new_options=True, key=k("parc"),
+                 format_func=lambda c: engins.get(c, c),
+                 placeholder="Tapez une immatriculation, un type, une marque ou le code…")
+    st.text_input("Usage", key=k("usage"), placeholder="À quoi sert l'article ?")
+    st.pills("Usage rapide", USAGES_RAPIDES, key=k("pill"), on_change=_sa_usage, args=(prefix,),
+             label_visibility="collapsed")
+    erreur("usage")
+    st.button("➕ Ajouter l'article", type="primary", key=k("go"), on_click=_sa_ajouter, args=(prefix, cible),
+              width="stretch")
+
+
+# =========================================================================== brouillon de DA (jamais perdu)
+def _brouillon_id() -> str:
+    u = st.session_state.get("user") or {}
+    return _sans_accent(as_text(u.get("Email")) or as_text(u.get("Nom"))).lower()
+
+
+def brouillon_sauver():
+    """Articles de la DA en cours enregistrés en base : un rechargement de page ne les perd plus."""
+    import json
+    bid = _brouillon_id()
+    if not bid:
+        return
+    try:
+        store = get_store()
+        contenu = json.dumps({"lignes": st.session_state.get("lignes", []),
+                              "entete": {c: str(st.session_state.get(c) or "") for c in ("da-ch", "da-prio", "da-obs")}},
+                             ensure_ascii=False, default=str)
+        b = store.read("BROUILLONS_DA")
+        row = {"Contenu": contenu, "Nb articles": len(st.session_state.get("lignes", [])), "Modifié le": maintenant()}
+        if len(b) and (b["ID_Brouillon"].map(as_text) == bid).any():
+            store.update_many("BROUILLONS_DA", "ID_Brouillon", {bid: row})
+        else:
+            store.append("BROUILLONS_DA", [{"ID_Brouillon": bid, **row}])
+    except Exception:  # le brouillon ne doit jamais bloquer la saisie
+        pass
+
+
+def brouillon_lire() -> dict | None:
+    import json
+    bid = _brouillon_id()
+    try:
+        b = get_store().read("BROUILLONS_DA")
+    except Exception:
+        return None
+    if not bid or not len(b):
+        return None
+    x = b.loc[b["ID_Brouillon"].map(as_text) == bid]
+    if not len(x) or not int(_num(x.iloc[0]["Nb articles"]) or 0):
+        return None
+    try:
+        d = json.loads(as_text(x.iloc[0]["Contenu"]))
+        d["quand"] = as_text(x.iloc[0]["Modifié le"])
+        return d if d.get("lignes") else None
+    except Exception:
+        return None
+
+
+def brouillon_vider():
+    if st.session_state.get("lignes"):
+        st.session_state.lignes = []
+    brouillon_sauver()
+
+
 def da_par_ia(parcs: list[str]):
     """Saisie des articles en langage naturel (écrit ou dicté au micro du clavier du téléphone)."""
     if not ia.disponible():
         return
     v = st.session_state.get("ia-da-v", 0)
-    with st.expander("✨ Remplir avec l'IA — texte, dictée, photo ou PDF",
+    with st.expander("📷 Le plus simple : photographiez votre fiche de DA papier (ou dictez votre besoin)",
                      expanded=not st.session_state.lignes):
         st.caption("Écrivez ou dictez (touche 🎤 du clavier du téléphone), par exemple : « 4 pneus 315/80 R22.5 "
                    "pour le camion 12, 2 filtres à gasoil de la niveleuse et 20 sacs de ciment pour le dallage ».")
-        source = st.segmented_control("Source", ["✍️ Texte ou dictée", "📷 Photo ou PDF"], default="✍️ Texte ou dictée",
-                                      key="ia-da-src", label_visibility="collapsed") or "✍️ Texte ou dictée"
+        source = st.segmented_control("Source", ["📷 Photo ou PDF", "✍️ Texte ou dictée"], default="📷 Photo ou PDF",
+                                      key="ia-da-src", label_visibility="collapsed") or "📷 Photo ou PDF"
         if source == "✍️ Texte ou dictée":
             txt = st.text_area("Besoin", key=f"ia-da-txt-{v}", height=100, label_visibility="collapsed",
                                placeholder="Décrivez les articles, quantités, engins et usages…")
@@ -959,6 +1169,7 @@ def da_par_ia(parcs: list[str]):
                     "Code_Parc": as_text(l["Code_Parc"]).upper(), "Colisage": as_text(l["Colisage"]) or "Unité",
                     "Quantité": float(l["Quantité"]), "Usage": as_text(l["Usage"])})
             _raz_ia_da()
+            brouillon_sauver()
             st.rerun()
         b.button("Effacer", key=f"ia-da-raz-{v}", on_click=_raz_ia_da)
 
@@ -1005,6 +1216,25 @@ def onglet_nouvelle(user: dict):
         st.error("Renseignez les onglets CHANTIERS et SERVICES de la base.")
         return
 
+    if not st.session_state.lignes and not st.session_state.get("brouillon-vu"):
+        b = brouillon_lire()
+        if b:
+            st.info(f"Vous avez une DA en cours non envoyée : **{len(b['lignes'])} article(s)**, enregistrée le "
+                    f"{fmt_date(b['quand'][:10])} à {b['quand'][11:16]}.", icon="📝")
+            c1, c2 = st.columns(2)
+            if c1.button("Reprendre ma DA en cours", type="primary", key="brouillon-go"):
+                st.session_state.lignes = b["lignes"]
+                for c, v in (b.get("entete") or {}).items():
+                    if v and c != "da-ch" or (c == "da-ch" and v in codes_ch):
+                        st.session_state[c] = v
+                st.session_state["brouillon-vu"] = True
+                st.rerun()
+            if c2.button("Commencer une nouvelle DA", key="brouillon-non"):
+                st.session_state["brouillon-vu"] = True
+                brouillon_vider()
+                st.rerun()
+            return
+
     ctx = contexte(user)
     assistant_da.appliquer_entete()  # valeurs dictées à l'assistant (avant la création des champs)
     assistant_da.panneau(ctx, user, nb_a_valider(user) if user["Rôle"] in ROLES_VALID_DA else 0)
@@ -1031,40 +1261,18 @@ def onglet_nouvelle(user: dict):
     date_besoin = c2.date_input("Date de besoin", format="DD/MM/YYYY", key="da-besoin")
     observations = st.text_area("Observations", height=68, key="da-obs")
 
-    st.markdown("##### Articles")
+    st.markdown("##### Ajouter des articles")
     hist = load("HISTORIQUE_ARTICLES")
     parcs = sorted((set(load("PARC")["Code_Parc"].map(as_text)) | set(hist["Code_Parc"].map(as_text))) - {""})
     da_par_ia(parcs)
     import recodage
     engins = recodage.etiquettes(load)  # code → « CODE · catégorie · marque · immat. · châssis »
-    nb = len(st.session_state.lignes)
-    des, ref, code, col_def, (_, cle_ref) = choisir_article("art", nb)
-    if nb and des:
-        st.caption("Astuce : la désignation reste choisie après un ajout — choisissez une autre référence pour "
-                   "ajouter un second article de la même désignation, ou changez de désignation.")
+    saisir_article("art", "lignes")
 
-    with st.form(f"ajout-{des or ''}-{ref}-{nb}", clear_on_submit=True):
-        a1, a2 = st.columns(2)
-        colis = a1.selectbox("Colisage", COLISAGES, index=COLISAGES.index(col_def) if col_def in COLISAGES else 0)
-        qte = a2.number_input("Quantité", min_value=0.0, step=1.0, value=1.0)
-        parc = st.selectbox("Engin concerné (facultatif)", list(engins), index=None, accept_new_options=True,
-                            format_func=lambda c: engins.get(c, c),
-                            placeholder="Tapez une immatriculation, un type, une marque, un châssis ou le code…",
-                            help="Inutile de connaître le code : tapez par exemple « 238LY01 », « pelle volvo » ou "
-                                 "« chargeuse » et choisissez l'engin ; son code officiel est repris tout seul. "
-                                 "Un ancien code est aussi reconnu.")
-        usage = st.text_input("Usage")
-        if st.form_submit_button("Ajouter l'article", type="primary"):
-            if not des or qte <= 0 or not usage.strip():
-                st.error("Désignation, quantité et usage sont obligatoires.")
-            else:
-                st.session_state.lignes.append({
-                    "Code Article": code or "", "Désignation": des, "Référence": ref,
-                    "Code_Parc": recodage.resoudre(load, parc or ""), "Colisage": colis,
-                    "Quantité": qte, "Usage": usage.strip()})
-                st.session_state.pop(cle_ref, None)  # la désignation reste : enchaîner une autre référence
-                st.rerun()
-
+    n_l = len(st.session_state.lignes)
+    st.markdown(f"##### Articles de la DA ({n_l})" if n_l else "##### Articles de la DA")
+    if not n_l:
+        st.caption("Aucun article pour l'instant : ils s'affichent ici dès que vous les ajoutez.")
     for i, l in enumerate(st.session_state.lignes):
         a, b = st.columns([6, 1])
         rf = f" · {l['Référence']}" if l.get("Référence") else ""
@@ -1072,6 +1280,7 @@ def onglet_nouvelle(user: dict):
                    f"{' · ' + l['Code_Parc'] if l['Code_Parc'] else ''}  \n{l['Usage']}")
         if b.button("✕", key=f"del-{i}", help="Retirer"):
             st.session_state.lignes.pop(i)
+            brouillon_sauver()
             st.rerun()
 
     for c in assistant_da.conseils(ctx, st.session_state.lignes, priorite, date_besoin):
@@ -1119,6 +1328,7 @@ def onglet_nouvelle(user: dict):
             except Exception as exc:  # l'envoi ne doit jamais bloquer la DA
                 mail = f"DA enregistrée, mais l'email n'a pas pu partir ({exc})."
         st.session_state.lignes = []
+        brouillon_vider()
         for k in ("da-prio", "da-besoin", "da-obs", "conv", "conv_fini", "conv-vu", "ada-mode"):
             st.session_state.pop(k, None)
         st.session_state.last_submit = {"numero": da_row["N° DA"], "pdf": pdf, "mail": mail, "suite": suite}
@@ -1212,27 +1422,7 @@ def modifier_da(d: dict, user: dict, admin: bool = False, suffixe: str = ""):
         cle_aj = f"mod-aj-{cle}"
         st.session_state.setdefault(cle_aj, [])
         st.markdown("###### Ajouter un article")
-        nb_aj = len(st.session_state[cle_aj])
-        des, ref, code, col_def, cles = choisir_article(f"modart-{cle}", nb_aj)
-        with st.form(f"mod-form-{cle}-{des or ''}-{ref}-{nb_aj}", clear_on_submit=True):
-            a1, a2, a3, a4 = st.columns(4)
-            colis = a1.selectbox("Colisage", COLISAGES, index=COLISAGES.index(col_def) if col_def in COLISAGES else 0)
-            qte = a2.number_input("Quantité", min_value=0.0, step=1.0, value=1.0)
-            import recodage
-            engins = recodage.etiquettes(load)
-            parc = a3.selectbox("Engin concerné", list(engins), index=None, accept_new_options=True,
-                                format_func=lambda c: engins.get(c, c), placeholder="Immat., type, marque ou code…")
-            usage = a4.text_input("Usage")
-            if st.form_submit_button("Ajouter à la DA"):
-                if not des or qte <= 0 or not usage.strip():
-                    st.error("Désignation, quantité et usage sont obligatoires.")
-                else:
-                    st.session_state[cle_aj].append({"Code Article": code or "", "Désignation": des, "Référence": ref,
-                                                     "Code_Parc": recodage.resoudre(load, parc or ""),
-                                                     "Colisage": colis,
-                                                     "Quantité": qte, "Usage": usage.strip()})
-                    st.session_state.pop(cles[1], None)  # la désignation reste choisie
-                    st.rerun()
+        saisir_article(f"modart-{cle}", cle_aj)
         for i, l in enumerate(st.session_state[cle_aj]):
             a, b = st.columns([6, 1])
             a.write(f"➕ {l['Désignation']} {l['Référence']} — {l['Quantité']:g} {l['Colisage']} · {l['Usage']}")
@@ -1690,7 +1880,7 @@ def onglet_admin_da(user: dict):
     if not d:
         return
     detail_da(d, "adm")
-    modifier_da(d, user, admin=True)
+    modifier_da(d, user, admin=True, suffixe="-adm")
     lg = pd.DataFrame(lignes_de(d["ID_DA"]))
     if not len(lg):
         return
