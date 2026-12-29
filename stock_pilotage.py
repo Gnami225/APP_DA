@@ -286,7 +286,8 @@ def _sorties_valorisees(ctx, mags: list[str] | None, fam_sel: list[str] | None) 
                                            else SANS_FAMILLE)
     if fam_sel:
         so = so.loc[so["Famille"].isin(fam_sel)]
-    pu = so["Valeur unitaire"].map(to_num)
+    # numérique même sur un tableau vide (pandas 3 : .map sur vide renvoie du texte)
+    pu = pd.to_numeric(so["Valeur unitaire"].map(to_num), errors="coerce").fillna(0.0).astype(float)
     manque = pu <= 0
     if manque.any():
         cache = {}
@@ -297,7 +298,7 @@ def _sorties_valorisees(ctx, mags: list[str] | None, fam_sel: list[str] | None) 
                 cache[k] = MG._valeur_unitaire(ctx, *k)
             vals.append(cache[k])
         pu.loc[manque] = vals
-    so["Quantité sortie"] = -so["q"]
+    so["Quantité sortie"] = -pd.to_numeric(so["q"], errors="coerce").fillna(0.0).astype(float)
     so["Valeur (F)"] = so["Quantité sortie"] * pu
     so["mois"] = so["d"].dt.strftime("%Y-%m")
     return so
@@ -345,9 +346,15 @@ def tableau_de_bord(ctx, magasin: str | None = None):
         tr = x["ID_Transfert"].nunique()
     n_rup = int((v["Statut"] == "🔴 Rupture").sum())
     n_bas = int((v["Statut"] == "🟠 Sous le seuil").sum())
+    try:
+        import valorisation
+        vs = valorisation.synthese(valorisation.tableau(ctx, magasin))
+    except Exception:  # noqa: BLE001
+        vs = {}
     graphs.kpis([
-        {"label": "Valeur du stock", "valeur": f"{fmt_montant(valeur)} F",
-         "aide": "Quantité en stock × prix moyen d'achat"},
+        {"label": "Valeur du stock (prix réels)", "valeur": f"{fmt_montant(valeur)} F",
+         "aide": (f"sur {vs['couv']:.0f} % des articles · complète estimée {fmt_montant(vs['v'])} F" if vs
+                  else "Quantité en stock × prix moyen d'achat")},
         {"label": "Articles en stock", "valeur": f"{len(en_stock)}", "aide": f"{len(v)} articles suivis"},
         {"label": "🔴 Ruptures", "valeur": f"{n_rup}", "aide": "Stock à zéro (ou négatif)"},
         {"label": "🟠 Sous le seuil", "valeur": f"{n_bas}", "aide": "Stock positif mais sous le seuil de sécurité"},

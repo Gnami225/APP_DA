@@ -112,7 +112,8 @@ def disponible(ctx, code: str) -> list[tuple[str, float]]:
 def _valeur_unitaire(ctx, code, des, ref, unite) -> float:
     import prix
     s = prix.ref_article(ctx, code, des, ref, unite)
-    return round(float(s["moyenne"]), 2) if s else 0.0
+    # un prix relevé dans une autre unité (tonne contre barre…) n'est pas un prix de cet article : pas de valeur
+    return round(float(s["moyenne"]), 2) if s and not s.get("autre_unite") else 0.0
 
 
 def _mvt(ctx, magasin, type_, art: dict, qte: float, **kw) -> dict:
@@ -676,12 +677,13 @@ def _stock_detaille(ctx):
     if len(v):
         e = SP.etat(ctx, None if sel == "Tous" else sel)
         v = e
-        k = st.columns(4)
-        k[0].metric("Valeur du stock", f"{fmt_montant(v['Valeur (F)'].sum())} F")
-        k[1].metric("Articles en stock", int((v["Stock"] > 0).sum()))
-        k[2].metric("Ruptures", int((v["Stock"] <= 0).sum()))
+        import valorisation
+        valorisation.section(ctx, None if sel == "Tous" else sel, cle_ui=f"val-{sel}")
+        k = st.columns(3)
+        k[0].metric("Articles en stock", int((v["Stock"] > 0).sum()))
+        k[1].metric("Ruptures", int((v["Stock"] <= 0).sum()))
         tr = m.loc[(m["Type"].map(as_text) == "Sortie transfert") & (m["Statut"].map(as_text) == "En transit")] if len(m) else m
-        k[3].metric("Transferts en cours", tr["ID_Transfert"].nunique() if len(tr) else 0)
+        k[2].metric("Transferts en cours", tr["ID_Transfert"].nunique() if len(tr) else 0)
         q = c2.text_input("Rechercher", key="stk-q", placeholder="article, référence…")
         if q.strip():
             v = v.loc[(v["Désignation"].map(as_text) + " " + v["Référence"].map(as_text)).str.contains(q.strip(), case=False,

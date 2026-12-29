@@ -70,6 +70,8 @@ st.set_page_config(page_title="PWC Opérations", page_icon=str(LOGO) if LOGO els
 ORANGE = "#F29200"
 import theme  # noqa: E402  thème « Plan d'ingénieur » : couleurs, polices, icônes au trait (voir theme.py)
 theme.installer()
+import filtres  # noqa: E402
+filtres.installer()  # bouton « Filtrer » sur tous les tableaux de consultation
 theme.injecter()
 import mosaique  # noqa: E402
 mosaique.injecter()
@@ -901,6 +903,8 @@ def _sa_ajouter(prefix: str, cible: str):
     err = {}
     if not des:
         err["txt"] = "Écrivez l'article à demander."
+    if not ref and not g("code"):
+        err["ref"] = "Indiquez la référence (n° de pièce, dimension, modèle…)."
     if qte <= 0:
         err["qte"] = "Indiquez une quantité supérieure à 0."
     if not usage:
@@ -966,12 +970,15 @@ def saisir_article(prefix: str, cible: str):
                           on_click=_sa_prendre, args=(prefix, c), width="stretch")
         else:
             st.caption("Pas trouvé dans le catalogue : l'article sera demandé tel que vous l'avez écrit.")
-    a1, a2, a3 = st.columns([1, 1, 2])
+    st.text_input("Référence", key=k("ref"), placeholder="N° de pièce, dimension ou modèle : 6205-2RS, HA12, "
+                  "315/80 R22.5, FF5052…", disabled=bool(code),
+                  help="Obligatoire. Pour un article du catalogue, c'est la référence du catalogue.")
+    erreur("ref")
+    a1, a2 = st.columns(2)
     a1.number_input("Quantité", min_value=0.0, step=1.0, key=k("qte"))
     with a1:
         erreur("qte")
     a2.selectbox("Unité", COLISAGES, key=k("col"))
-    a3.text_input("Référence (facultatif)", key=k("ref"), placeholder="Ex. 6205-2RS, HA12, 315/80 R22.5")
     engins = recodage.etiquettes(load)
     st.selectbox("Engin concerné (facultatif)", list(engins), index=None, accept_new_options=True, key=k("parc"),
                  format_func=lambda c: engins.get(c, c),

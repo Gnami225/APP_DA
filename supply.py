@@ -96,6 +96,14 @@ def donnees(ctx, du: date, au: date, chantiers: list[str] | None) -> dict:
                    zip(s["Code Article"], s["Désignation"], s["Référence"], s["Unité"])]
         s["Valeur"] = s["Stock"].clip(lower=0) * s["PU"]
     out["stock"] = s
+    try:  # valeur complète estimée (articles sans prix d'achat inclus) et couverture des prix réels
+        import valorisation
+        vt = valorisation.tableau(ctx)
+        if len(vt):
+            vt = vt.loc[ok_ch(vt["Magasin"].map(nom))]
+        out["valo"] = valorisation.synthese(vt) if len(vt) else {}
+    except Exception:  # noqa: BLE001
+        out["valo"] = {}
     m = magasin.mouvements(ctx)
     art = ctx.load("ARTICLES")
     fam = dict(zip(art["Code Article"].map(as_text), art["Famille"].map(as_text)))
@@ -195,8 +203,9 @@ def onglet_supply(ctx):
          if n_val else "–", "aide": f"{livre.get('Livré', 0)} sur {n_val} BC validés"},
         {"label": "BC en retard de livraison", "valeur": f"{d['bc_retard']}", "inverse": True,
          "aide": "BC validés non entièrement livrés au-delà du délai attendu (paramètre)"},
-        {"label": "Valeur du stock", "valeur": _f(s["Valeur"].sum()) if len(s) else "–",
-         "aide": f"{int((s['Stock'] <= 0).sum()) if len(s) else 0} article(s) en rupture"},
+        {"label": "Valeur du stock (prix réels)", "valeur": _f(s["Valeur"].sum()) if len(s) else "–",
+         "aide": (f"sur {d['valo']['couv']:.0f} % des articles · complète estimée {_f(d['valo']['v'])}"
+                  if d.get("valo") else f"{int((s['Stock'] <= 0).sum()) if len(s) else 0} article(s) en rupture")},
         {"label": "Carburant servi", "valeur": f"{fmt_montant(carbu['L'].sum() if len(carbu) else 0)} L",
          "serie": carbu.groupby("Mois")["L"].sum().sort_index().tail(8).tolist() if len(carbu) else [],
          "aide": f"Valeur ≈ {_f(carbu['Valeur'].sum() if len(carbu) else 0)}"},
