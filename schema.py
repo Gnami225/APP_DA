@@ -34,6 +34,9 @@ TABLES = {
     "CONDITIONS_REGLEMENT": ["Condition"],
     "FOURNISSEURS": ["Code Fournisseur", "Nom", "Contact", "Téléphone", "Email", "NCC", "Adresse", "Actif",
                      "Spécialités", "Statut", "Pays", "Ville", "Site web", "Source", "Ajouté le"],
+    "CORRECTIONS_PRIX": ["ID", "Date", "Source", "Ligne", "N° BC", "Date BC", "Fournisseur", "Désignation", "Référence",
+                         "Ancien PU", "Nouveau PU", "Ancienne unité", "Nouvelle unité", "Motif", "Par", "Statut",
+                         "Annulée le", "Annulée par"],
     "PRIX_VALORISATION": ["ID", "Clé", "Code Article", "Désignation", "Référence", "Unité", "PU", "Bas", "Haut",
                           "Source", "Confiance", "Détail", "Liens", "Créé par", "Créé le"],
     "BROUILLONS_DA": ["ID_Brouillon", "Contenu", "Nb articles", "Modifié le"],
@@ -176,7 +179,8 @@ ROLES_LOG = {"Logistique", "Admin"}
 ROLES_LOG_SAISIE = ROLES_LOG | {"Pointeur"}
 ROLES_LOG_VUE = ROLES_LOG_SAISIE | {"Direction"}
 ROLES_PIECES_EDIT = ROLES_LOG  # pièces administratives : Logistique et Admin modifient, la Direction consulte
-TABLES_A_LA_DEMANDE = ("LOG_JOURNAL", "LOG_ETATS", "LOG_RAPPORTS", "SORTIES_VEHICULES", "ESTIMATIONS", "BROUILLONS_DA", "PRIX_VALORISATION")
+TABLES_A_LA_DEMANDE = ("LOG_JOURNAL", "LOG_ETATS", "LOG_RAPPORTS", "SORTIES_VEHICULES", "ESTIMATIONS", "BROUILLONS_DA", "PRIX_VALORISATION",
+                       "CORRECTIONS_PRIX")
 # suivi des travaux : réservé aux conducteurs de travaux (leur(s) chantier(s)), au directeur technique et aux
 # administrateurs (tous les chantiers)
 ROLES_TRAVAUX_SAISIE = {"Conducteur de travaux", "Directeur technique", "Admin"}

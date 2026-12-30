@@ -170,7 +170,7 @@ def _tab(data, cw, droite=(), total=False, zebre=True, entete=True):
             rows.append([c if not isinstance(c, str) else
                          Paragraph(c, _st[("tdbr" if gras else "tdr") if j in droite else ("tdb" if gras else "td")])
                          for j, c in enumerate(r)])
-    t = Table(rows, colWidths=cw, repeatRows=1 if entete else 0)
+    t = Table(rows, colWidths=cw, repeatRows=1 if entete else 0, hAlign="LEFT")
     s = [("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 2.2),
          ("BOTTOMPADDING", (0, 0), (-1, -1), 2.2), ("LEFTPADDING", (0, 0), (-1, -1), 3),
          ("RIGHTPADDING", (0, 0), (-1, -1), 3), ("LINEBELOW", (0, 0), (-1, -1), 0.3, TRAIT)]
@@ -199,11 +199,10 @@ def _cartes(s: dict, W: float, avec_materiel: bool, nb_mag: int | None = None):
            "Montant HT en F CFA.")
     c = [_carte("Valeur du stock", f"{_f(s['v'])} F", mat, w, ORANGE),
          _carte("Articles en stock", f"{s['n']}",
-                (f"Répartis dans {nb_mag} magasin(s)." if nb_mag else f"{s['n_fam']} famille(s) d'articles."), w),
-         _carte("Ruptures", f"{s.get('ruptures', 0)}", "Articles à zéro, déjà consommés sur le chantier.", w,
-                colors.HexColor("#b3261e") if s.get("ruptures") else GRIS),
-         _carte("Sous le seuil d'alerte", f"{s.get('sous_seuil', 0)}",
-                f"{s.get('dormants', 0)} article(s) dormant(s), sans sortie récente.", w, GRIS)]
+                (f"Répartis dans {nb_mag} magasin(s)." if nb_mag else "Articles présents dans ce magasin."), w),
+         _carte("Familles d'articles", f"{s['n_fam']}", "Catégories d'articles représentées.", w),
+         _carte("Valeur moyenne par article", f"{_f(s['v'] / s['n']) if s['n'] else 0} F",
+                "Valeur du stock divisée par le nombre d'articles.", w)]
     t = Table([c], colWidths=[w] * 4, hAlign="LEFT")
     t.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 3 * mm),
                            ("VALIGN", (0, 0), (-1, -1), "TOP")]))
@@ -319,49 +318,29 @@ def pdf_direction(d: dict, auteur: str = "") -> bytes:
 
     # ---- 2. par magasin
     story.append(Paragraph("Valeur par magasin", _st["h2"]))
-    data = [["Magasin", "Articles", "Valeur du stock", "Part du total", "Ruptures", "Sous le seuil", "Dormants"]]
+    data = [["Magasin", "Articles", "Valeur du stock", "Part du total"]]
     for m in mags:
         data.append([f"<b>{_e(m['nom'])}</b>", str(m["n"]), f"<b>{_f(m['v'])}</b>",
-                     f"{m['v'] / s['v'] * 100:.0f} %" if s["v"] else "", str(m["ruptures"] or "—"),
-                     str(m["sous_seuil"] or "—"), str(m["dormants"] or "—")])
-    data.append(["Total", str(s["n"]), _f(s["v"]), "100 %", str(s["ruptures"] or "—"), str(s["sous_seuil"] or "—"),
-                 str(s["dormants"] or "—")])
-    cw = [W * x for x in (0.30, 0.10, 0.18, 0.11, 0.10, 0.11, 0.10)]
-    story.append(_tab(data, cw, droite={1, 2, 3, 4, 5, 6}, total=True))
+                     f"{m['v'] / s['v'] * 100:.0f} %" if s["v"] else ""])
+    data.append(["Total", str(s["n"]), _f(s["v"]), "100 %"])
+    cw = [W * x for x in (0.40, 0.14, 0.24, 0.16)]
+    story.append(_tab(data, cw, droite={1, 2, 3}, total=True))
     g = _graphe_magasins(mags, W)
     if g and len(mags) > 1:
         story += [Spacer(1, 3 * mm), KeepTogether([Paragraph("Répartition de la valeur", _st["h2"]), g])]
 
-    # ---- 3. familles (tous magasins) + points d'attention
+    # ---- 3. valeur par famille (tous magasins)
     fam = (t.assign(Famille=t["Famille"].map(lambda f: as_text(f) or "Non classé"))
            .groupby("Famille").agg(n=("Valeur", "size"), v=("Valeur", "sum")).sort_values("v", ascending=False))
     data = [["Famille d'articles", "Articles", "Valeur", "Part"]]
-    for f, r in fam.head(10).iterrows():
+    for f, r in fam.head(12).iterrows():
         data.append([_e(f), str(int(r["n"])), _f(r["v"]), f"{r['v'] / s['v'] * 100:.0f} %" if s["v"] else ""])
-    if len(fam) > 10:
-        reste = fam.iloc[10:]
+    if len(fam) > 12:
+        reste = fam.iloc[12:]
         data.append([f"Autres familles ({len(reste)})", str(int(reste["n"].sum())), _f(reste["v"].sum()),
                      f"{reste['v'].sum() / s['v'] * 100:.0f} %" if s["v"] else ""])
-    t_fam = _tab(data, [W * 0.26, W * 0.07, W * 0.11, W * 0.06], droite={1, 2, 3})
-    pts = []
-    if s["ruptures"]:
-        pts.append(f"<b>{s['ruptures']} article(s) en rupture</b> : à réapprovisionner si le besoin chantier "
-                   "continue.")
-    if s["sous_seuil"]:
-        pts.append(f"<b>{s['sous_seuil']} article(s) sous le seuil d'alerte</b>.")
-    if s["dormants"]:
-        pts.append(f"<b>{s['dormants']} article(s) dormant(s)</b> (sans sortie récente) : capital immobilisé, à "
-                   "réaffecter vers un autre chantier ou à écouler.")
-    if d["avec_materiel"] and s["v_mat"] and s["v"]:
-        pts.append(f"Petit matériel de chantier (étais, dokas, échafaudages…) : {_f(s['v_mat'])} F "
-                   f"({s['v_mat'] / s['v'] * 100:.0f} % de la valeur), le reste étant des consommables.")
-    pts = pts or ["Aucun point bloquant."]
-    attention = [Paragraph("Points d'attention", _st["h2"])] + [Paragraph("• " + p, _st["txt"]) for p in pts]
-    bloc = Table([[[Paragraph("Valeur par famille d'articles", _st["h2"]), t_fam], attention]],
-                 colWidths=[W * 0.52, W * 0.48], hAlign="LEFT")
-    bloc.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                              ("RIGHTPADDING", (0, 0), (0, 0), 8 * mm)]))
-    story += [Spacer(1, 2 * mm), CondPageBreak(55 * mm), bloc]
+    story += [Spacer(1, 2 * mm), CondPageBreak(45 * mm), Paragraph("Valeur par famille d'articles", _st["h2"]),
+              _tab(data, [W * 0.34, W * 0.09, W * 0.14, W * 0.08], droite={1, 2, 3})]
 
     # ---- 4. principaux articles
     story += [Spacer(1, 3 * mm), CondPageBreak(60 * mm),
@@ -414,12 +393,10 @@ def excel_direction(d: dict) -> bytes:
             ("Date de situation", d["date"].strftime("%d/%m/%Y %H:%M")),
             ("Périmètre", "Petit matériel de chantier inclus" if d["avec_materiel"] else "Consommables seuls"),
             ("Valeur du stock HT (F)", round(s.get("v", 0))), ("Articles en stock", s.get("n", 0)),
-            ("Magasins", len(mags)), ("Ruptures", s.get("ruptures", 0)), ("Sous le seuil", s.get("sous_seuil", 0)),
-            ("Dormants", s.get("dormants", 0))], columns=["Indicateur", "Valeur"])
+            ("Magasins", len(mags))], columns=["Indicateur", "Valeur"])
         kpi.to_excel(w, index=False, sheet_name="SYNTHESE")
         pm = pd.DataFrame([{"Magasin": m["nom"], "Articles": m["n"], "Valeur du stock HT (F)": round(m["v"]),
-                            "Part du total %": round(m["v"] / s["v"] * 100, 1) if s.get("v") else 0,
-                            "Ruptures": m["ruptures"], "Sous le seuil": m["sous_seuil"], "Dormants": m["dormants"]}
+                            "Part du total %": round(m["v"] / s["v"] * 100, 1) if s.get("v") else 0}
                            for m in mags])
         pm.to_excel(w, index=False, sheet_name="SYNTHESE", startrow=len(kpi) + 3)
         det = (t.drop(columns=["Magasin"]).rename(columns=ren)[cols].rename(columns={"Magasin ": "Magasin"})
