@@ -15,6 +15,8 @@ Admin, Direction et Acheteur consultent les stocks de tous les magasins (onglet 
 """
 from __future__ import annotations
 
+import re
+
 import io
 import json
 from datetime import date, timedelta
@@ -662,6 +664,40 @@ def vue_stocks(ctx):
         _stock_detaille(ctx)
 
 
+def _rapport_direction(ctx, sel: str, noms: dict):
+    """Rapport de valorisation prêt pour la direction : PDF (synthèse + une section par magasin) et Excel."""
+    import rapport_stock as RS
+    with st.popover("📄 Rapport pour la direction", width="content"):
+        st.markdown("**Rapport de valorisation du stock**")
+        st.caption("Valeur du stock tous magasins, puis une page par magasin avec tous les articles valorisés. "
+                   "Les prix manquants sont estimés automatiquement avant l'édition.")
+        choix = ["Tous les magasins"] + ([f"Seulement {noms.get(sel, sel)}"] if sel != "Tous" else [])
+        portee = st.radio("Périmètre", choix, key="rap-stk-portee", horizontal=True)
+        mat = st.toggle("Inclure le matériel et les engins", value=True, key="rap-stk-mat")
+        cle = (portee, mat, sel)
+        if st.button("Préparer le rapport", type="primary", key="rap-stk-go", width="stretch"):
+            with st.spinner("Valorisation de tous les articles (estimation des prix manquants si besoin)…"):
+                d = RS.donnees(ctx, mat, None if portee == "Tous les magasins" else [sel])
+                st.session_state["rap-stk"] = {"cle": cle, "pdf": RS.pdf_direction(d, ctx.user.get("Nom", "")),
+                                               "xlsx": RS.excel_direction(d), "date": d["date"],
+                                               "n": len(d["magasins"]), "n_est": d["n_ia"] + d["n_auto"],
+                                               "n_restant": d["n_restant"]}
+        r = st.session_state.get("rap-stk")
+        if r and r["cle"] == cle:
+            suffixe = "tous_magasins" if portee == "Tous les magasins" else re.sub(r"\W+", "_", noms.get(sel, sel))
+            nom = f"valorisation_stock_{suffixe}_{r['date']:%Y%m%d}"
+            st.caption(f"Prêt · {r['n']} magasin(s) · situation du {r['date']:%d/%m/%Y à %H:%M}"
+                       + (f" · {r['n_est']} prix complété(s) automatiquement" if r.get("n_est") else ""))
+            if r.get("n_restant"):
+                st.warning(f"{r['n_restant']} article(s) sans aucune base de prix (affichés « — ») : saisissez leur prix "
+                           "dans « Détail de la valorisation par article », puis préparez à nouveau le rapport.")
+            a, b = st.columns(2)
+            a.download_button("PDF", r["pdf"], f"{nom}.pdf", "application/pdf", key="rap-stk-pdf",
+                              icon=":material/picture_as_pdf:", width="stretch")
+            b.download_button("Excel", r["xlsx"], f"{nom}.xlsx", key="rap-stk-xlsx", icon=":material/table:",
+                              width="stretch")
+
+
 def _stock_detaille(ctx):
     import stock_pilotage as SP
     noms = ctx.refs()["chantiers"]
@@ -674,6 +710,8 @@ def _stock_detaille(ctx):
     sel = c1.selectbox("Magasin", ["Tous"] + mags, format_func=lambda c: "Tous les magasins" if c == "Tous"
                        else noms.get(c, c), key="stk-mag")
     v = t if sel == "Tous" else t.loc[t["Magasin"] == sel]
+    if len(t):
+        _rapport_direction(ctx, sel, noms)
     if len(v):
         e = SP.etat(ctx, None if sel == "Tous" else sel)
         v = e
