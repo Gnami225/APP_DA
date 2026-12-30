@@ -1,4 +1,4 @@
-"""Correction d'un prix d'achat mal saisi, directement dans la base.
+"""Correction d'une ligne d'achat mal saisie (prix, unité, quantité, remise, désignation, référence), en base.
 
 Toutes les lignes d'achat sont concernées : BC émis dans l'application (BC_LIGNES, totaux du BC recalculés) et BC
 antérieurs importés (PRIX_HISTORIQUE). Une fois corrigé, le bon prix est repris partout : prix de référence, valeur du
@@ -15,6 +15,7 @@ from schema import LIGNE_BC_RETIREE
 
 TABLE = "CORRECTIONS_PRIX"
 ROLES = {"Admin", "Logistique"}
+CHAMPS = ["Désignation", "Référence", "Unité", "Quantité", "PU HT", "Remise %"]  # ce qu'une correction peut changer
 SRC_APP, SRC_HIST = "BC de l'application", "BC antérieur (historique)"
 # colonnes qui identifient une ligne de l'historique (pas d'identifiant propre dans cette table)
 CLE_HIST = ["Date", "N° BC", "Fournisseur", "Désignation", "Référence", "Unité", "Quantité", "PU HT"]
@@ -68,15 +69,30 @@ def lignes(ctx) -> pd.DataFrame:
 
 
 # =========================================================================== écriture
-def corriger(ctx, ligne: dict, nouveau_pu: float, nouvelle_unite: str, motif: str, annulation_de: str = "") -> str:
-    """Applique la correction dans la base et la journalise. Renvoie un message."""
+def _avant(ligne: dict) -> dict:
+    return {"Désignation": as_text(ligne["Désignation"]), "Référence": as_text(ligne["Référence"]),
+            "Unité": as_text(ligne["Unité"]), "Quantité": float(ligne["Quantité"]), "PU HT": float(ligne["PU HT"]),
+            "Remise %": float(ligne["Remise %"] or 0)}
+
+
+def corriger(ctx, ligne: dict, nouv: dict, motif: str, annulation_de: str = "") -> str:
+    """Applique la correction (dict des CHAMPS) dans la base et la journalise. Renvoie un message."""
+    import json
     store = ctx.get_store()
-    ancien_pu, ancienne_u = float(ligne["PU HT"]), as_text(ligne["Unité"])
+    av = _avant(ligne)
+    ap = {**av, **{k: v for k, v in nouv.items() if k in CHAMPS}}
+    ap["Désignation"] = " ".join(as_text(ap["Désignation"]).upper().split())
+    ap["Référence"] = " ".join(as_text(ap["Référence"]).upper().split())
+    ap["Unité"] = as_text(ap["Unité"]).strip()
+    if not ap["Désignation"] or not ap["Unité"] or ap["Quantité"] <= 0 or ap["PU HT"] <= 0:
+        raise ValueError("Désignation, unité, quantité et prix sont obligatoires (quantité et prix > 0).")
+    if not 0 <= ap["Remise %"] < 100:
+        raise ValueError("La remise doit être comprise entre 0 et 100 %.")
     if ligne["Source"] == SRC_APP:
-        _corriger_bc(ctx, ligne, nouveau_pu, nouvelle_unite)
+        _corriger_bc(ctx, ligne, ap)
         ref = ligne["Ligne"]
     else:
-        ref = _corriger_historique(ctx, ligne, nouveau_pu, nouvelle_unite)
+        ref = _corriger_historique(ctx, ligne, ap)
     if annulation_de:
         store.update(TABLE, "ID", annulation_de, {"Statut": "Annulée", "Annulée le": maintenant(),
                                                    "Annulée par": ctx.user.get("Nom", "")})
@@ -84,16 +100,28 @@ def corriger(ctx, ligne: dict, nouveau_pu: float, nouvelle_unite: str, motif: st
         store.append(TABLE, [{
             "ID": nouvel_id(), "Date": maintenant(), "Source": ligne["Source"], "Ligne": ref,
             "N° BC": ligne["N° BC"], "Date BC": fmt_date(ligne["Date"]), "Fournisseur": ligne["Fournisseur"],
-            "Désignation": ligne["Désignation"], "Référence": ligne["Référence"], "Ancien PU": ancien_pu,
-            "Nouveau PU": nouveau_pu, "Ancienne unité": ancienne_u, "Nouvelle unité": nouvelle_unite,
+            "Désignation": ap["Désignation"], "Référence": ap["Référence"], "Ancien PU": av["PU HT"],
+            "Nouveau PU": ap["PU HT"], "Ancienne unité": av["Unité"], "Nouvelle unité": ap["Unité"],
+            "Ancienne qté": av["Quantité"], "Nouvelle qté": ap["Quantité"],
+            "Avant": json.dumps(av, ensure_ascii=False), "Après": json.dumps(ap, ensure_ascii=False),
             "Motif": motif.strip(), "Par": ctx.user.get("Nom", ""), "Statut": "Active"}])
     ctx.refresh(False)
-    return (f"{ligne['Désignation']} (BC {ligne['N° BC'] or '—'}) : {fmt_montant(ancien_pu)} → "
-            f"{fmt_montant(nouveau_pu)} F" + (f", unité {ancienne_u} → {nouvelle_unite}"
-                                              if nouvelle_unite != ancienne_u else ""))
+    return f"{ap['Désignation']} (BC {ligne['N° BC'] or '—'}) : " + resume(av, ap)
 
 
-def _corriger_bc(ctx, ligne: dict, pu: float, unite: str):
+def resume(av: dict, ap: dict) -> str:
+    """« 10 Paquet × 12 000 F → 100 Unité × 1 200 F » (+ autres champs changés)."""
+    fq = lambda q: f"{q:g}"
+    txt = (f"{fq(av['Quantité'])} {av['Unité']} × {fmt_montant(av['PU HT'])} F → "
+           f"{fq(ap['Quantité'])} {ap['Unité']} × {fmt_montant(ap['PU HT'])} F")
+    autres = [f"{k.lower()} « {av[k] or '—'} » → « {ap[k] or '—'} »" for k in ("Désignation", "Référence")
+              if as_text(av[k]) != as_text(ap[k])]
+    if av["Remise %"] != ap["Remise %"]:
+        autres.append(f"remise {av['Remise %']:g} % → {ap['Remise %']:g} %")
+    return txt + (" · " + " · ".join(autres) if autres else "")
+
+
+def _corriger_bc(ctx, ligne: dict, ap: dict):
     store = ctx.get_store()
     import achats
     bl = store.read("BC_LIGNES")
@@ -101,10 +129,17 @@ def _corriger_bc(ctx, ligne: dict, pu: float, unite: str):
     if not len(x):
         raise ValueError("Ligne de BC introuvable (supprimée entre-temps ?).")
     r = x.iloc[0].to_dict()
-    r.update({"Prix unitaire HT": pu, "Unité": unite})
-    store.update("BC_LIGNES", "ID_LigneBC", ligne["Ligne"], {
-        "Prix unitaire HT": pu, "Unité": unite,
-        "Montant HT": montant_ligne(r["Quantité"], pu, r["Remise %"]), "Montant TVA": round(tva_ligne(r), 2)})
+    livre = to_num(r.get("Qté livrée"))
+    if livre and ap["Unité"] == as_text(r["Unité"]) and ap["Quantité"] < livre:
+        raise ValueError(f"Quantité inférieure à la quantité déjà livrée ({livre:g} {ap['Unité']}).")
+    r.update({"Désignation": ap["Désignation"], "Référence": ap["Référence"], "Unité": ap["Unité"],
+              "Quantité": ap["Quantité"], "Prix unitaire HT": ap["PU HT"], "Remise %": ap["Remise %"]})
+    maj = {k: r[k] for k in ("Désignation", "Référence", "Unité", "Quantité", "Prix unitaire HT", "Remise %")}
+    if ap["Unité"] != as_text(x.iloc[0]["Unité"]) and livre:  # quantité livrée convertie dans la nouvelle unité
+        maj["Qté livrée"] = round(livre * ap["Quantité"] / max(to_num(x.iloc[0]["Quantité"]), 1e-9), 3)
+    maj.update({"Montant HT": montant_ligne(ap["Quantité"], ap["PU HT"], ap["Remise %"]),
+                "Montant TVA": round(tva_ligne(r), 2)})
+    store.update("BC_LIGNES", "ID_LigneBC", ligne["Ligne"], maj)
     # totaux du BC recalculés sur ses lignes actives
     id_bc = as_text(r["ID_BC"])
     bl = store.read("BC_LIGNES")
@@ -116,15 +151,23 @@ def _corriger_bc(ctx, ligne: dict, pu: float, unite: str):
     tot = totaux(g, to_num(achats.params(ctx).get("Taux TVA (%)")), appliquer_tva=avec_tva,
                  remise_globale=to_num(b.get("Remise globale %")))
     obs = as_text(b.get("Observations"))
-    note = f"Prix corrigé le {pd.Timestamp.now():%d/%m/%Y} ({as_text(r['Désignation'])})"
+    note = f"Ligne corrigée le {pd.Timestamp.now():%d/%m/%Y} ({ap['Désignation']})"
     store.update("BC", "ID_BC", id_bc, {
         "Total HT brut": tot["Total HT brut"], "Remise globale (F)": tot["Remise globale (F)"],
         "Total HT": tot["Total HT"], "Montant TVA": tot["Montant TVA"], "Total TTC": tot["Total TTC"],
         "Modifié le": maintenant(), "Modifié par": ctx.user.get("Nom", ""),
         "Observations": (obs + " · " if obs else "") + note})
+    # quantités commandées des DA et statut de livraison du BC remis à jour
+    try:
+        if as_text(r.get("ID_Ligne_DA")):
+            achats.maj_lignes_da(ctx, {as_text(r["ID_Ligne_DA"])})
+        if as_text(b.get("Statut")) == "Validé":
+            achats.maj_livraisons(ctx, {id_bc})
+    except Exception:  # noqa: BLE001  la correction elle-même est faite ; les suivis se recalculent au prochain passage
+        pass
 
 
-def _corriger_historique(ctx, ligne: dict, pu: float, unite: str) -> str:
+def _corriger_historique(ctx, ligne: dict, ap: dict) -> str:
     """Historique : pas d'identifiant ; la ligne est retrouvée par ses valeurs, puis la table est réécrite."""
     store = ctx.get_store()
     h = store.read("PRIX_HISTORIQUE")
@@ -137,22 +180,26 @@ def _corriger_historique(ctx, ligne: dict, pu: float, unite: str) -> str:
             masque &= h[c].map(as_text) == as_text(brut[c])
     if not masque.any():
         raise ValueError("Ligne de l'historique introuvable (modifiée entre-temps ?). Rechargez la page.")
-    rem = h.loc[masque, "Remise %"].map(to_num)
-    h.loc[masque, "PU HT"] = pu
-    h.loc[masque, "PU net HT"] = (pu * (1 - rem / 100)).round(2)
-    h.loc[masque, "Unité"] = unite
+    h.loc[masque, "Désignation"] = ap["Désignation"]
+    h.loc[masque, "Référence"] = ap["Référence"]
+    h.loc[masque, "Unité"] = ap["Unité"]
+    h.loc[masque, "Quantité"] = ap["Quantité"]
+    h.loc[masque, "PU HT"] = ap["PU HT"]
+    h.loc[masque, "Remise %"] = ap["Remise %"]
+    h.loc[masque, "PU net HT"] = round(ap["PU HT"] * (1 - ap["Remise %"] / 100), 2)
     store.rewrite("PRIX_HISTORIQUE", h)
-    return f"{as_text(brut['N° BC'])} | {as_text(brut['Désignation'])} | {fmt_date(to_date(brut['Date']))}"
+    return f"{as_text(brut['N° BC'])} | {ap['Désignation']} | {fmt_date(to_date(brut['Date']))}"
 
 
 # =========================================================================== écran
 def vue(ctx):
-    st.markdown("#### ✏️ Corriger un prix d'achat")
-    st.caption("Pour un prix mal saisi sur un bon de commande, dans l'application ou avant elle (historique importé). "
-               "La correction est faite dans la base : prix de référence, valeur du stock, rapports et analyses "
-               "reprennent aussitôt le bon prix. Chaque correction est tracée et peut être annulée.")
+    st.markdown("#### ✏️ Corriger une ligne d'achat")
+    st.caption("Pour une ligne mal saisie sur un bon de commande, dans l'application ou avant elle (historique "
+               "importé) : prix, unité, quantité, remise, désignation ou référence. La correction est faite dans la "
+               "base : prix de référence, valeur du stock, rapports et analyses en tiennent compte aussitôt. Chaque "
+               "correction est tracée et peut être annulée.")
     if ctx.user.get("Rôle") not in ROLES:
-        st.info("Correction des prix d'achat : Admin et Logistique.")
+        st.info("Correction des lignes d'achat : Admin et Logistique.")
         return
     msg = st.session_state.pop("cp-msg", None)
     if msg:
@@ -199,34 +246,72 @@ def vue(ctx):
         _journal(ctx)
         return
     ligne = x.iloc[rows[0]].to_dict()
+    av = _avant(ligne)
+    k = f"cp-{ligne['Source'][:6]}-{ligne['N° BC']}-{ligne['Ligne'] or rows[0]}"
+    for c in CHAMPS:  # valeurs de départ = la ligne choisie
+        st.session_state.setdefault(f"{k}-{c}", av[c])
     with st.container(border=True):
-        st.markdown(f"**{ligne['Désignation']}** · {ligne['Référence'] or 'sans référence'} · BC "
-                    f"{ligne['N° BC'] or '—'} du {fmt_date(ligne['Date'])} · {ligne['Fournisseur'] or '—'} · "
-                    f"{ligne['Source']}")
-        a, b, c = st.columns([2, 2, 3])
-        pu = a.number_input("Prix unitaire HT correct (F)", min_value=0.0, value=float(ligne["PU HT"]), step=50.0,
-                            format="%.0f", key=f"cp-pu-{ligne['N° BC']}-{rows[0]}")
-        unites = sorted({as_text(u) for u in t["Unité"] if as_text(u)} | {as_text(ligne["Unité"])})
-        u = b.selectbox("Unité", unites, index=unites.index(as_text(ligne["Unité"])) if as_text(ligne["Unité"]) in
-                        unites else 0, accept_new_options=True, key=f"cp-u-{ligne['N° BC']}-{rows[0]}")
-        motif = c.text_input("Motif de la correction (obligatoire)", key=f"cp-m-{ligne['N° BC']}-{rows[0]}",
-                             placeholder="ex. zéro en trop, prix par carton saisi par unité…")
-        q_ = float(ligne["Quantité"])
-        avant = montant_ligne(q_, ligne["PU HT"], ligne["Remise %"])
-        apres = montant_ligne(q_, pu, ligne["Remise %"])
-        st.caption(f"Montant de la ligne : {fmt_montant(avant)} F → **{fmt_montant(apres)} F** "
-                   f"({q_:g} {as_text(u)})" + (f" · prix médian de l'article : {fmt_montant(ligne['Prix médian'])} F"
-                                                if pd.notna(ligne["Prix médian"]) else "")
-                   + (" · les totaux du BC seront recalculés." if ligne["Source"] == SRC_APP else ""))
-        change = pu != float(ligne["PU HT"]) or as_text(u) != as_text(ligne["Unité"])
-        if st.button("Enregistrer la correction", type="primary", disabled=not (change and pu > 0 and motif.strip()),
-                     key=f"cp-go-{ligne['N° BC']}-{rows[0]}"):
+        st.markdown(f"**Corriger la ligne** · BC {ligne['N° BC'] or '—'} du {fmt_date(ligne['Date'])} · "
+                    f"{ligne['Fournisseur'] or '—'} · {ligne['Source']}")
+        a, b = st.columns([3, 2])
+        a.text_input("Désignation", key=f"{k}-Désignation")
+        b.text_input("Référence", key=f"{k}-Référence")
+        a, b, c, d = st.columns(4)
+        unites = sorted({as_text(u) for u in t["Unité"] if as_text(u)} | {av["Unité"]})
+        a.selectbox("Unité", unites, key=f"{k}-Unité", accept_new_options=True)
+        b.number_input("Quantité", min_value=0.0, step=1.0, format="%g", key=f"{k}-Quantité")
+        c.number_input("Prix unitaire HT (F)", min_value=0.0, step=50.0, format="%.0f", key=f"{k}-PU HT")
+        d.number_input("Remise %", min_value=0.0, max_value=99.9, step=1.0, format="%g", key=f"{k}-Remise %")
+
+        with st.expander("🔁 Conversion d'unité (le montant payé ne change pas)"):
+            st.caption("Ex. la ligne dit « 10 Paquet à 12 000 F » mais il faut « 100 Unité à 1 200 F » : "
+                       "1 Paquet = 10 Unité.")
+            e, f, g, h_ = st.columns([1, 2, 2, 2], vertical_alignment="bottom")
+            e.markdown(f"1 **{av['Unité'] or '?'}** =")
+            n = f.number_input("Nombre", min_value=0.0, value=0.0, step=1.0, format="%g", key=f"{k}-conv-n")
+            vers = g.selectbox("Nouvelle unité", unites, index=None, accept_new_options=True, key=f"{k}-conv-u",
+                               placeholder="ex. Unité")
+
+            def convertir():
+                st.session_state[f"{k}-Unité"] = as_text(st.session_state[f"{k}-conv-u"])
+                st.session_state[f"{k}-Quantité"] = round(av["Quantité"] * st.session_state[f"{k}-conv-n"], 3)
+                st.session_state[f"{k}-PU HT"] = round(av["PU HT"] / st.session_state[f"{k}-conv-n"], 2)
+            h_.button("Appliquer la conversion", key=f"{k}-conv-go", on_click=convertir, disabled=not (n > 0 and vers),
+                      width="stretch")
+
+        ap = {c: st.session_state[f"{k}-{c}"] for c in CHAMPS}
+        ap["Unité"] = as_text(ap["Unité"])
+        m_av = montant_ligne(av["Quantité"], av["PU HT"], av["Remise %"])
+        m_ap = montant_ligne(ap["Quantité"], ap["PU HT"], ap["Remise %"])
+        st.markdown(f"**Avant :** {resume(av, av).split(' → ')[0]} = {fmt_montant(m_av)} F  \n"
+                    f"**Après :** {resume(av, ap).split(' → ')[1]} = **{fmt_montant(m_ap)} F**"
+                    + (f" (écart {fmt_montant(m_ap - m_av)} F)" if round(m_ap) != round(m_av) else
+                       " · montant inchangé"))
+        if pd.notna(ligne["Prix médian"]):
+            st.caption(f"Prix médian de cet article dans l'unité « {av['Unité']} » : "
+                       f"{fmt_montant(ligne['Prix médian'])} F")
+        if ligne["Source"] == SRC_APP:
+            st.caption("BC de l'application : totaux du BC et suivi des DA recalculés.")
+        motif = st.text_input("Motif de la correction (obligatoire)", key=f"{k}-motif",
+                              placeholder="ex. saisi en paquet au lieu d'unité, zéro en trop…")
+        change = any((as_text(ap[c]) != as_text(av[c])) if c in ("Désignation", "Référence", "Unité")
+                     else abs(float(ap[c]) - float(av[c])) > 1e-9 for c in CHAMPS)
+        b1, b2 = st.columns([2, 1])
+        if b1.button("Enregistrer la correction", type="primary", disabled=not (change and motif.strip()),
+                     key=f"{k}-go", width="stretch"):
             try:
                 with st.spinner("Correction dans la base…"):
-                    st.session_state["cp-msg"] = "Prix corrigé : " + corriger(ctx, ligne, pu, as_text(u), motif)
+                    st.session_state["cp-msg"] = "Ligne corrigée : " + corriger(ctx, ligne, ap, motif)
+                for c in CHAMPS + ["motif", "conv-n", "conv-u"]:
+                    st.session_state.pop(f"{k}-{c}", None)
                 st.rerun()
             except ValueError as e:
                 st.error(str(e))
+
+        def reinit():
+            for c in CHAMPS:
+                st.session_state[f"{k}-{c}"] = av[c]
+        b2.button("Revenir aux valeurs de la ligne", key=f"{k}-raz", on_click=reinit, width="stretch")
     _journal(ctx)
 
 
@@ -236,18 +321,21 @@ def _journal(ctx):
         return
     j = j.sort_values("Date", ascending=False)
     with st.expander(f"Corrections déjà faites ({len(j)})"):
+        def chg(r):
+            import json
+            try:
+                return resume(json.loads(as_text(r["Avant"])), json.loads(as_text(r["Après"])))
+            except (ValueError, KeyError):
+                return f"{fmt_montant(r['Ancien PU'])} → {fmt_montant(r['Nouveau PU'])} F"
         v = pd.DataFrame({"Corrigé le": j["Date"].map(lambda d: as_text(d)[:16]), "N° BC": j["N° BC"],
-                          "Désignation": j["Désignation"], "Ancien PU": j["Ancien PU"].map(fmt_montant),
-                          "Nouveau PU": j["Nouveau PU"].map(fmt_montant),
-                          "Unité": [a if a == n else f"{a} → {n}" for a, n in zip(j["Ancienne unité"].map(as_text),
-                                                                                j["Nouvelle unité"].map(as_text))],
+                          "Désignation": j["Désignation"], "Correction": [chg(r) for _, r in j.iterrows()],
                           "Motif": j["Motif"], "Par": j["Par"], "Statut": j["Statut"]})
         st.dataframe(v, hide_index=True, width="stretch")
         actives = j.loc[j["Statut"].map(as_text) == "Active"]
         if not len(actives):
             return
-        lab = {as_text(r["ID"]): f"{as_text(r['N° BC'])} · {as_text(r['Désignation'])} · "
-                                 f"{fmt_montant(r['Nouveau PU'])} → revenir à {fmt_montant(r['Ancien PU'])} F"
+        lab = {as_text(r["ID"]): f"{as_text(r['N° BC'])} · {as_text(r['Désignation'])} · corrigé le "
+                                 f"{as_text(r['Date'])[:10]} : revenir aux valeurs d'origine"
                for _, r in actives.iterrows()}
         c1, c2 = st.columns([4, 1], vertical_alignment="bottom")
         choix = c1.selectbox("Annuler une correction", list(lab), format_func=lab.get, index=None,
@@ -267,14 +355,23 @@ def annuler(ctx, id_correction: str) -> str:
     if not len(r) or as_text(r.iloc[0]["Statut"]) != "Active":
         raise ValueError("Correction introuvable ou déjà annulée.")
     r = r.iloc[0]
+    import json
+    try:
+        av, ap = json.loads(as_text(r["Avant"])), json.loads(as_text(r["Après"]))
+    except ValueError:  # ancienne correction (prix et unité seulement)
+        av = ap = None
     t = lignes(ctx)
     if as_text(r["Source"]) == SRC_APP:
         c = t.loc[(t["Source"] == SRC_APP) & (t["Ligne"] == as_text(r["Ligne"]))]
     else:
-        c = t.loc[(t["Source"] == SRC_HIST) & (t["N° BC"] == as_text(r["N° BC"]))
-                  & (t["Désignation"] == as_text(r["Désignation"]))
-                  & ((t["PU HT"] - to_num(r["Nouveau PU"])).abs() < 1e-6) & (t["Unité"] == as_text(r["Nouvelle unité"]))]
+        des = ap["Désignation"] if ap else as_text(r["Désignation"])
+        pu = ap["PU HT"] if ap else to_num(r["Nouveau PU"])
+        u = ap["Unité"] if ap else as_text(r["Nouvelle unité"])
+        c = t.loc[(t["Source"] == SRC_HIST) & (t["N° BC"] == as_text(r["N° BC"])) & (t["Désignation"] == des)
+                  & ((t["PU HT"] - pu).abs() < 1e-6) & (t["Unité"] == u)]
+        if ap:
+            c = c.loc[(c["Quantité"] - ap["Quantité"]).abs() < 1e-6]
     if not len(c):
         raise ValueError("Ligne introuvable : elle a été modifiée depuis la correction.")
-    return corriger(ctx, c.iloc[0].to_dict(), to_num(r["Ancien PU"]), as_text(r["Ancienne unité"]), "Annulation",
-                    annulation_de=id_correction)
+    retour = av or {"PU HT": to_num(r["Ancien PU"]), "Unité": as_text(r["Ancienne unité"])}
+    return corriger(ctx, c.iloc[0].to_dict(), retour, "Annulation", annulation_de=id_correction)

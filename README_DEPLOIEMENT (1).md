@@ -615,3 +615,70 @@ Principe : on travaille sur fiches (papier ou Excel) dans la journée, et on imp
   - le bouton « Effacer les filtres ».
 - Le nombre de lignes affichées est indiqué (« 12 / 85 lignes »), ainsi que le nombre de filtres actifs (« Filtrer (2) »).
 - Les grilles de **saisie** (tableaux modifiables) ne sont pas filtrées : masquer des lignes pendant une modification risquerait d'en perdre à l'enregistrement. Elles gardent leur recherche et leurs segments existants.
+
+## Analyses : tous les achats, BC antérieurs compris
+
+- **Analyses › Achats** utilise la même base que les Statistiques. Cette base réunit les BC antérieurs (historique importé `PRIX_HISTORIQUE` et reprises) et les BC validés de l'app, sans doublons : un BC repris dans l'app remplace sa ligne d'historique. Les lignes aberrantes sont écartées.
+  - Une ligne indique la période et la part de chaque source, par exemple « dont X F de BC antérieurs (n BC) ».
+  - Un filtre **Source** propose Tout / BC antérieurs / App.
+  - Graphiques concernés : mois et chantier, fournisseurs, familles, chantiers, équipements, prix par article et courbe des prix payés.
+- **Équipements** : l'historique n'a pas de colonne code parc. Un achat antérieur est rattaché à un équipement quand un code connu du parc est écrit dans sa désignation ou dans son libellé d'origine (« FILTRE HUILE CHG-001 » → CHG001). Cela vaut pour Analyses › Achats et pour le coût par équipement du tableau de bord Supply.
+- **Prospects à qualifier** et **fusion des fournisseurs** : les fournisseurs de l'historique comptent comme déjà utilisés.
+- Restent limités à l'app, avec la mention « Circuit dans l'application » : délais DA → BC, part des BC issus d'un TCP, livraisons, taux de service et délais des fournisseurs, onglet Processus. L'historique n'a ni DA, ni TCP, ni dates de livraison.
+
+## Rapport de valorisation du stock pour la direction
+
+- Bouton **📄 Rapport pour la direction**, en haut de l'onglet Stock détaillé. On choisit tous les magasins ou le magasin affiché, avec ou sans le matériel et les engins.
+- **Une seule valeur du stock**, sans aucune mention de l'origine des prix (pas de « réel », « estimé », « source » ni « confiance »). Pour chaque article : stock, prix unitaire HT, valeur.
+- **Prix manquants complétés automatiquement** quand on prépare le rapport :
+  1. estimation IA, gardée 90 jours ;
+  2. sinon, médiane des achats similaires de PWC dans la même unité ;
+  3. sinon, médiane d'au moins 3 articles de la même famille et de la même unité (jamais pour le matériel).
+- Sans aucune base fiable, l'article affiche « — » dans le rapport, et l'écran prévient pour qu'on saisisse son prix. On n'invente jamais un prix.
+- **PDF** (A4 paysage, logo). Il contient :
+  - les indicateurs : valeur du stock, articles, ruptures, articles sous le seuil et dormants ;
+  - un paragraphe de lecture ;
+  - la valeur par magasin, avec un graphique ;
+  - la valeur par famille et les points d'attention ;
+  - les articles qui pèsent le plus ;
+  - la méthode en une ligne et les cases de visa ;
+  - puis une page par magasin, avec la liste complète de ses articles.
+- **Excel** : feuille SYNTHESE, feuille DETAIL, puis une feuille par magasin. Même présentation : prix unitaire et valeur seulement.
+- Le détail de l'origine des prix (réel, saisi, estimé) reste visible dans l'écran « Valeur du stock », pour le travail interne.
+
+## Engins et véhicules hors du stock
+
+- Les engins et véhicules ne comptent **jamais** dans la valeur du stock : écran, tableaux de bord et rapport pour la direction. Exemples : tractopelle, pelle hydraulique, mini-pelle, chargeuse, niveleuse, bulldozer, compacteur, rouleau vibrant, camion, tracteur, grue, chariot élévateur, tricycle, moto, véhicule… Ils relèvent de la flotte.
+- Seul un article dont la désignation **commence** par un engin est écarté (ou classé en famille « Engins » / « Véhicules »). Les **pièces détachées** restent du stock (« PNEU CAMION », « FILTRE COMPACTEUR », « FILTRE HUILE CHG001 »), tout comme la « PELLE » outil à main.
+- S'il en reste dans le stock, l'écran Valeur du stock affiche un encart « 🚜 N engin(s) ou véhicule(s) enregistré(s) en stock : exclus de la valeur » avec leur liste, pour les sortir du stock par un ajustement.
+- L'option **« Inclure le petit matériel de chantier »** (étais, dokas, échafaudages, brouettes, bétonnières…) remplace l'ancienne option « matériel et engins ».
+- Correction au passage : `st.dataframe(..., filtres=False)` plantait sur les petits tableaux (`filtres.py`).
+
+## Corriger une ligne d'achat mal saisie (Achats › ✏️ Corriger un achat)
+
+- Réservé aux rôles **Admin et Logistique**. Fichier `correction_prix.py`.
+- Sert à corriger une ligne de BC mal saisie, que le BC ait été émis dans l'application ou **avant elle** (historique importé `PRIX_HISTORIQUE`).
+- Mode d'emploi :
+  1. rechercher l'article ou le N° BC, ou cocher « Seulement les prix suspects » ;
+  2. cocher la ligne : un formulaire s'ouvre ;
+  3. corriger **toute la ligne** : désignation, référence, unité, quantité, prix unitaire HT, remise ;
+  4. saisir un motif obligatoire, puis « Enregistrer la correction ».
+- L'écran affiche le montant avant et après la correction, et prévient si le montant change. Le bouton « Revenir aux valeurs de la ligne » annule la saisie en cours.
+- **Conversion d'unité** : on indique « 1 [ancienne unité] = N [nouvelle unité] ». La quantité est multipliée par N, le prix est divisé par N, et le montant payé ne change pas. Exemple : 10 Paquet à 12 000 F deviennent 100 Unité à 1 200 F.
+- Si seules l'unité et la quantité sont fausses (prix unitaire saisi avec une quantité en paquets), il suffit de corriger ces deux champs directement.
+- **Prix suspect** : prix plus de 2 fois au-dessus ou en dessous du prix médian du même article. Avec seulement 2 achats, les deux lignes sont signalées (« 2 prix très différents »).
+- La correction est faite **dans la base** :
+  - BC de l'app : la ligne de BC est mise à jour (désignation, référence, unité, quantité, prix, remise, montant, TVA). La quantité livrée est convertie si l'unité change. Les totaux du BC sont recalculés, sans ajouter de TVA à un BC émis sans TVA. Le suivi des DA et des livraisons est remis à jour, et une note est ajoutée dans les observations du BC ;
+  - BC antérieur : la ligne de l'historique est mise à jour (PU net recalculé avec la remise).
+- La correction est reprise partout : prix de référence, valeur du stock, rapport direction, analyses, tarification IA, contrôle des écarts de prix.
+- **Traçabilité** : onglet `CORRECTIONS_PRIX`, créé automatiquement. Il garde l'état complet de la ligne avant et après (colonnes Avant / Après), le motif, l'auteur et la date. Le volet « Corrections déjà faites » permet d'**annuler** une correction, ce qui remet toute la ligne dans son état d'origine.
+
+## Rapport direction : uniquement la valeur
+
+- Retirés du rapport : les points d'attention, les ruptures, les articles sous le seuil, les dormants et la part du petit matériel.
+- Il reste :
+  - les indicateurs : valeur du stock, articles, familles, valeur moyenne par article ;
+  - la valeur par magasin, avec un graphique ;
+  - la valeur par famille ;
+  - les principaux articles ;
+  - le détail par magasin et les visas.

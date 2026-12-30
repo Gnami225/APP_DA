@@ -183,7 +183,7 @@ def onglet_achats(ctx):
     vues["⭐ Notes fournisseurs"] = sourcing.vue_notes
     import correction_prix
     if ctx.user["Rôle"] in correction_prix.ROLES:  # prix mal saisis (BC de l'app ou antérieurs) corrigés en base
-        vues["✏️ Corriger un prix"] = correction_prix.vue
+        vues["✏️ Corriger un achat"] = correction_prix.vue
     for i, (tab, fn) in enumerate(zip(st.tabs(list(vues)), vues.values())):
         with tab:
             ctx.fragment(lambda fn=fn: fn(ctx), f"achats-{i}")
