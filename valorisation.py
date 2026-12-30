@@ -7,7 +7,10 @@
    b. tarification IA déjà faite pour un BC estimatif (moins de 90 jours) ;
    c. estimation IA de valorisation (analogie avec les achats PWC + prix du marché ivoirien), gardée 90 jours.
    Dès qu'un article est réellement acheté, son prix réel reprend la main.
-Matériel et engins (tractopelle, château d'eau, étais, dokas…) sont comptés à part et peuvent être exclus.
+Les engins et véhicules (pelle hydraulique, compacteur, camion, tractopelle…) ne font jamais partie de la valeur du
+stock : ils relèvent de la flotte. Les pièces détachées (« PNEU CAMION », « FILTRE COMPACTEUR ») restent du stock :
+seul un article dont la désignation COMMENCE par un engin est écarté. Le petit matériel de chantier (étais, dokas,
+brouettes, échafaudages…) est compté à part et peut être exclu.
 """
 from __future__ import annotations
 
@@ -24,10 +27,17 @@ TABLE = "PRIX_VALORISATION"
 VALIDITE_IA = 90  # jours
 ROLES_IA = {"Admin", "Logistique"}
 ROLES_SAISIE = {"Admin", "Logistique", "Magasinier"}
-_MATERIEL = re.compile(r"\b(TRACTOPELLE|PELLE HYD|CHATEAU|TRICYCLE|CHARIOT|BROU[EH]?T+E|VIBREUR|ETAIS?|DOKAS?|"
+_MATERIEL = re.compile(r"\b(CHATEAU|CHARIOT|BROU[EH]?T+E|VIBREUR|ETAIS?|DOKAS?|"
                        r"ECHELLE|POULIES?|MOULES?|PONDEUSE|BETONNIERE|GROUPE ELECTRO|POSTE A SOUDER|CITERNE|"
                        r"COMPRESSEUR|MARTEAU PIQUEUR|DAMEUSE|PLAQUE VIBRANTE|ECHAFAUDAGE|TREUIL|BROUETTE|MOISE|"
                        r"MONTANT VERTICAL|PLANCHE ACIER|REGLES? METALLIQUES?)\b")
+# engins et véhicules : hors stock (flotte), reconnus en DÉBUT de désignation (« PNEU CAMION » reste une pièce).
+# « PELLE » seule reste un outil à main.
+_ENGIN = re.compile(r"^\W*(TRACTOPELLE|PELLETEUSE|(MINI[- ]?)?PELLE (HYDRAULIQUE|HYD|MECANIQUE|SUR CHENILLES?|SUR PNEUS?)|"
+                    r"MINI[- ]?PELLE|CHARGEUSE|NIVELEUSE|BULLDOZER|BULL\b|COMPACTEUR|ROULEAU (COMPRESSEUR|VIBRANT|"
+                    r"COMPACTEUR|TANDEM|MONOCYLINDRE)|CAMION|CAMIONNETTE|TRACTEUR|SEMI[- ]?REMORQUE|VEHICULE|"
+                    r"PICK[- ]?UP|4X4|GRUE|CHARIOT ELEVATEUR|TELESCOPIQUE|MANITOU|FINISSEUSE|BALAYEUSE|TRICYCLE|"
+                    r"MOTO|AUTOBETONNIERE|TOMBEREAU|DUMPER|BACKHOE|EXCAVAT\w*|GRADER|LOADER)\b")
 _FAM_MAT = ("MATERIEL", "MATÉRIEL", "OUTILLAGE", "ENGIN", "EQUIPEMENT", "ÉQUIPEMENT")
 
 
@@ -41,9 +51,15 @@ def cle(des, ref, unite) -> str:
     return prix.cle_texte(des, ref) + "|" + prix.unite(unite)
 
 
+def est_engin(des, famille) -> bool:
+    f = _sans_accent(famille)
+    return f.strip() in ("ENGIN", "ENGINS", "VEHICULE", "VEHICULES", "ENGINS ET VEHICULES") or bool(
+        _ENGIN.match(_sans_accent(des)))
+
+
 def est_materiel(des, famille) -> bool:
     f = _sans_accent(famille)
-    return any(m in f for m in ("MATERIEL", "OUTILLAGE", "ENGIN", "EQUIPEMENT")) or bool(_MATERIEL.search(_sans_accent(des)))
+    return any(m in f for m in ("MATERIEL", "OUTILLAGE", "EQUIPEMENT")) or bool(_MATERIEL.search(_sans_accent(des)))
 
 
 def _prix_valides(ctx) -> dict[str, dict]:
@@ -80,6 +96,14 @@ def tableau(ctx, magasin: str | None = None) -> pd.DataFrame:
     e = e.loc[e["Stock"] > 0].copy()
     if not len(e):
         return pd.DataFrame()
+    # engins et véhicules : jamais dans la valeur du stock (les pièces détachées, elles, restent)
+    eng = e.apply(lambda r: est_engin(r["Désignation"], r.get("Famille")), axis=1).astype(bool)
+    exclus = e.loc[eng, ["Magasin", "Désignation", "Référence", "Stock", "Unité"]].to_dict("records")
+    e = e.loc[~eng]
+    if not len(e):
+        out = pd.DataFrame()
+        out.attrs["engins"] = exclus
+        return out
     pv = _prix_valides(ctx)
     rows, cache = [], {}
     for r in e.to_dict("records"):
@@ -108,7 +132,9 @@ def tableau(ctx, magasin: str | None = None) -> pd.DataFrame:
                      "PU retenu": round(pu, 2), "Source du prix": src, "Confiance": conf,
                      "Valeur réelle": q * reel, "Valeur": q * pu, "Valeur basse": q * bas, "Valeur haute": q * haut,
                      "Détail": det, "Clé": k})
-    return pd.DataFrame(rows)
+    out = pd.DataFrame(rows)
+    out.attrs["engins"] = exclus
+    return out
 
 
 def synthese(t: pd.DataFrame, avec_materiel: bool = True) -> dict:
@@ -180,12 +206,16 @@ def _m(v) -> str:
 def section(ctx, magasin: str | None = None, cle_ui: str = "val"):
     """Section « Valeur du stock » : valeur sur prix réels (avec couverture) et valeur complète estimée."""
     t = tableau(ctx, magasin)
+    exclus = t.attrs.get("engins", [])
     if not len(t):
+        if exclus:
+            _engins_exclus(ctx, exclus)
         return
     role = ctx.user.get("Rôle")
     st.markdown("##### Valeur du stock")
-    mat = st.toggle("Inclure le matériel et les engins", value=True, key=f"{cle_ui}-mat",
-                    help="Tractopelle, château d'eau, étais, dokas, brouettes… comptés à part des consommables.")
+    mat = st.toggle("Inclure le petit matériel de chantier", value=True, key=f"{cle_ui}-mat",
+                    help="Étais, dokas, échafaudages, brouettes, bétonnières… comptés à part des consommables. Les "
+                         "engins et véhicules ne sont jamais comptés dans le stock.")
     s = synthese(t, mat)
     a, b = st.columns(2)
     with a.container(border=True):
@@ -201,7 +231,9 @@ def section(ctx, magasin: str | None = None, cle_ui: str = "val"):
                    f"{_m(s['haut'])}."
                    + (f" **{s['n_sans']} article(s) encore sans aucun prix** (comptés à 0)." if s["n_sans"] else ""))
     if mat and s["n_mat"]:
-        st.caption(f"Dont matériel et engins : {_m(s['v_mat'])} ({s['n_mat']} article(s)).")
+        st.caption(f"Dont petit matériel de chantier : {_m(s['v_mat'])} ({s['n_mat']} article(s)).")
+    if exclus:
+        _engins_exclus(ctx, exclus)
     if s["n_sans"] and role in ROLES_IA:
         c1, c2 = st.columns([1, 2])
         web = c2.toggle("Avec recherche des prix sur internet", value=True, key=f"{cle_ui}-web")
@@ -261,6 +293,16 @@ def section(ctx, magasin: str | None = None, cle_ui: str = "val"):
                 st.rerun()
         st.download_button("Exporter la valorisation (Excel)", _excel(t, s), key=f"{cle_ui}-xls",
                            file_name=f"valorisation_stock_{date.today():%Y%m%d}.xlsx")
+
+
+def _engins_exclus(ctx, exclus: list[dict]):
+    noms = ctx.refs()["chantiers"]
+    with st.expander(f"🚜 {len(exclus)} engin(s) ou véhicule(s) enregistré(s) en stock : exclus de la valeur"):
+        st.caption("Les engins et véhicules relèvent de la flotte, pas du stock magasin. Si ce sont des erreurs de "
+                   "saisie, sortez-les du stock (mouvement d'ajustement) ; s'il s'agit de pièces détachées mal "
+                   "reconnues, signalez-le pour corriger la liste des mots-clés.")
+        st.dataframe(pd.DataFrame(exclus).assign(Magasin=lambda x: x["Magasin"].map(lambda c: noms.get(c, c))),
+                     hide_index=True, width="stretch", filtres=False)
 
 
 def _excel(t: pd.DataFrame, s: dict) -> bytes:

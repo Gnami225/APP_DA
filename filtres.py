@@ -126,7 +126,8 @@ def _panneau(df: pd.DataFrame, k: str, cols: list[tuple[str, str]]):
 
 
 def dataframe(self, data=None, *args, **kw):
-    if (not isinstance(data, pd.DataFrame) or len(data) < SEUIL or kw.pop("filtres", True) is False
+    avec = kw.pop("filtres", True)  # retiré dans tous les cas : Streamlit ne connaît pas ce paramètre
+    if (not isinstance(data, pd.DataFrame) or len(data) < SEUIL or avec is False
             or st.session_state.get("_filtres_off")):
         return _ORIG(self, data, *args, **kw)
     cc = kw.get("column_config") or {}

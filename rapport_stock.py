@@ -195,7 +195,7 @@ def _carte(libelle, valeur, commentaire, w, accent=ENCRE):
 
 def _cartes(s: dict, W: float, avec_materiel: bool, nb_mag: int | None = None):
     w = (W - 9 * mm) / 4
-    mat = (f"Dont matériel et engins : {_f(s['v_mat'])} F." if avec_materiel and s["v_mat"] else
+    mat = (f"Dont petit matériel de chantier : {_f(s['v_mat'])} F." if avec_materiel and s["v_mat"] else
            "Montant HT en F CFA.")
     c = [_carte("Valeur du stock", f"{_f(s['v'])} F", mat, w, ORANGE),
          _carte("Articles en stock", f"{s['n']}",
@@ -294,7 +294,7 @@ def pdf_direction(d: dict, auteur: str = "") -> bytes:
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm, topMargin=12 * mm,
                             bottomMargin=13 * mm, title=titre_doc, author=d["societe"])
     s, mags, t = d["total"], d["magasins"], d["t"]
-    perim = "matériel et engins inclus" if d["avec_materiel"] else "hors matériel et engins"
+    perim = "petit matériel de chantier inclus" if d["avec_materiel"] else "consommables seuls"
     story = [_entete(d, "RAPPORT DE VALORISATION DU STOCK",
                      f"Situation au <b>{d['date']:%d/%m/%Y}</b> · {len(mags)} magasin(s) · {perim} · montants HT "
                      "en F CFA", W), Spacer(1, 4 * mm)]
@@ -353,8 +353,8 @@ def pdf_direction(d: dict, auteur: str = "") -> bytes:
         pts.append(f"<b>{s['dormants']} article(s) dormant(s)</b> (sans sortie récente) : capital immobilisé, à "
                    "réaffecter vers un autre chantier ou à écouler.")
     if d["avec_materiel"] and s["v_mat"] and s["v"]:
-        pts.append(f"Matériel et engins : {_f(s['v_mat'])} F ({s['v_mat'] / s['v'] * 100:.0f} % de la valeur), "
-                   "le reste étant des consommables.")
+        pts.append(f"Petit matériel de chantier (étais, dokas, échafaudages…) : {_f(s['v_mat'])} F "
+                   f"({s['v_mat'] / s['v'] * 100:.0f} % de la valeur), le reste étant des consommables.")
     pts = pts or ["Aucun point bloquant."]
     attention = [Paragraph("Points d'attention", _st["h2"])] + [Paragraph("• " + p, _st["txt"]) for p in pts]
     bloc = Table([[[Paragraph("Valeur par famille d'articles", _st["h2"]), t_fam], attention]],
@@ -412,7 +412,7 @@ def excel_direction(d: dict) -> bytes:
     with pd.ExcelWriter(b, engine="openpyxl") as w:
         kpi = pd.DataFrame([
             ("Date de situation", d["date"].strftime("%d/%m/%Y %H:%M")),
-            ("Périmètre", "Matériel et engins inclus" if d["avec_materiel"] else "Hors matériel et engins"),
+            ("Périmètre", "Petit matériel de chantier inclus" if d["avec_materiel"] else "Consommables seuls"),
             ("Valeur du stock HT (F)", round(s.get("v", 0))), ("Articles en stock", s.get("n", 0)),
             ("Magasins", len(mags)), ("Ruptures", s.get("ruptures", 0)), ("Sous le seuil", s.get("sous_seuil", 0)),
             ("Dormants", s.get("dormants", 0))], columns=["Indicateur", "Valeur"])

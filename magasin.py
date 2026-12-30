@@ -673,7 +673,8 @@ def _rapport_direction(ctx, sel: str, noms: dict):
                    "Les prix manquants sont estimés automatiquement avant l'édition.")
         choix = ["Tous les magasins"] + ([f"Seulement {noms.get(sel, sel)}"] if sel != "Tous" else [])
         portee = st.radio("Périmètre", choix, key="rap-stk-portee", horizontal=True)
-        mat = st.toggle("Inclure le matériel et les engins", value=True, key="rap-stk-mat")
+        mat = st.toggle("Inclure le petit matériel de chantier", value=True, key="rap-stk-mat",
+                        help="Étais, dokas, échafaudages, brouettes… Les engins et véhicules ne sont jamais comptés.")
         cle = (portee, mat, sel)
         if st.button("Préparer le rapport", type="primary", key="rap-stk-go", width="stretch"):
             with st.spinner("Valorisation de tous les articles (estimation des prix manquants si besoin)…"):
