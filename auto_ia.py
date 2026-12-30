@@ -195,8 +195,12 @@ def fusionner(ctx, codes: list[str], nom_retenu: str, justification: str = "") -
     if len(f) < 2:
         return "Sélection insuffisante."
     nom_retenu = " ".join(as_text(nom_retenu).upper().split())
-    bc = ctx.load("BC")
-    nb_bc = bc["Fournisseur"].map(lambda x: " ".join(as_text(x).upper().split())).value_counts().to_dict()
+    bc, hi = ctx.load("BC"), ctx.load("PRIX_HISTORIQUE")
+    nb_bc = pd.concat([  # nombre de BC par fournisseur : app + BC antérieurs (historique importé)
+        pd.DataFrame({"f": bc["Fournisseur"].map(as_text), "n": bc["N° BC"].map(as_text)}),
+        pd.DataFrame({"f": hi["Fournisseur"].map(as_text), "n": hi["N° BC"].map(as_text)})])
+    nb_bc = (nb_bc.assign(f=nb_bc["f"].map(lambda x: " ".join(x.upper().split())))
+             .drop_duplicates().groupby("f").size().to_dict())
     f = f.assign(n=f["Nom"].map(lambda x: nb_bc.get(" ".join(as_text(x).upper().split()), 0))).sort_values(
         "n", ascending=False)
     principal = f.iloc[0]

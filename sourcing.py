@@ -113,7 +113,8 @@ def vue_notes(ctx):
     st.caption("Note /100 = 40 % taux de service (quantités livrées / commandées, BC validés plus anciens que le "
                "délai attendu) + 30 % délai moyen de première livraison (≤ 7 j = plein, ≥ 45 j = 0) + 30 % prix "
                "(écart moyen au prix de référence : ≤ 0 % = plein, ≥ +30 % = 0). Critère sans donnée = 50 %. "
-               "A ≥ 75, B ≥ 50, C < 50.")
+               "A ≥ 75, B ≥ 50, C < 50. Achats HT, nombre de BC et prix : BC antérieurs compris ; taux de service et "
+               "délais : BC saisis dans l'application seulement (l'historique n'a pas de dates de livraison).")
     v = t.sort_values(["Note /100", "Achats HT"], ascending=False).copy()
     v["Dernier achat"] = v["Dernier achat"].map(lambda x: fmt_date(x) if pd.notna(x) else "")
     st.dataframe(v, hide_index=True, width="stretch", column_config={

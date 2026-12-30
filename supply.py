@@ -130,12 +130,11 @@ def donnees(ctx, du: date, au: date, chantiers: list[str] | None) -> dict:
     out["equip"] = dict(zip(pc["Code_Parc"], pc["Équipement"])) if len(pc) else {}
     out["unite"] = dict(zip(pc["Code_Parc"], pc["Unité"])) if len(pc) else {}
 
-    # ---- coût par équipement : achats directs (BC avec code parc) + sorties magasin (pièces, carburant)
-    bl = ctx.load("BC_LIGNES")
-    ids = set(bc["ID_BC"].map(as_text))
-    bl = bl.loc[bl["ID_BC"].map(as_text).isin(ids) & (bl["Code_Parc"].map(as_text) != "")]
-    rows = [{"Équipement": as_text(c).upper(), "Poste": "Achats directs (BC)", "Montant": to_num(mt)}
-            for c, mt in zip(bl["Code_Parc"], bl["Montant HT"])]
+    # ---- coût par équipement : achats directs (BC de l'app avec code parc, BC antérieurs dont la désignation cite un
+    # code parc) + sorties magasin (pièces, carburant)
+    ae = a.loc[a["parc"].map(as_text) != ""] if len(a) else a
+    rows = [{"Équipement": as_text(c).upper(), "Poste": "Achats directs (BC)", "Montant": float(mt)}
+            for c, mt in zip(ae["parc"], ae["montant"])] if len(ae) else []
     if len(m):
         mm = m.loc[m["Code_Parc"].map(as_text) != ""]
         rows += [{"Équipement": as_text(c).upper(), "Poste": "Carburant (magasin)" if cb else "Pièces (magasin)",

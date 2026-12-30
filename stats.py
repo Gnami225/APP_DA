@@ -24,6 +24,29 @@ HORS = "HORS CATALOGUE"
 
 
 # =========================================================================== données
+def parc_dans_texte(ctx, textes: pd.Series) -> pd.Series:
+    """Code parc cité dans un libellé d'achat de l'historique (« FILTRE HUILE CHG001 », « PNEU VL-001 ») : l'historique
+    n'a pas de colonne code parc, on retrouve les codes connus du parc écrits dans la désignation."""
+    import re
+    try:
+        import logistique
+        codes = [as_text(c).upper() for c in logistique.parc(ctx)["Code_Parc"] if len(as_text(c)) >= 3]
+    except Exception:  # noqa: BLE001  parc indisponible : pas de rattachement
+        codes = []
+    if not codes or not len(textes):
+        return pd.Series("", index=textes.index)
+    norm = lambda c: re.sub(r"[\s\-_/.]+", "", c)
+    par_norme = {norm(c): c for c in codes}
+    motif = re.compile(r"(?<![A-Z0-9])(" + "|".join(re.escape(k) for k in sorted(par_norme, key=len, reverse=True))
+                       + r")(?![0-9])")
+
+    def trouve(t):
+        t = re.sub(r"([A-Z])[\s\-_/.]+(?=\d)", r"\1", as_text(t).upper())
+        m = motif.search(t)
+        return par_norme[m.group(1)] if m else ""
+    return textes.map(trouve)
+
+
 def _lignes(ctx) -> pd.DataFrame:
     art = ctx.load("ARTICLES")
     fam = dict(zip(art["Code Article"].map(as_text), art["Famille"].map(as_text)))
@@ -35,6 +58,8 @@ def _lignes(ctx) -> pd.DataFrame:
         "des": h["Désignation"].map(as_text), "ref": h["Référence"].map(as_text), "unite": h["Unité"].map(as_text),
         "q": h["Quantité"].map(to_num), "pu": h["PU net HT"].map(to_num), "statut": "Validé",
         "source": "Historique importé", "parc": ""})
+    a["parc"] = parc_dans_texte(ctx, a["des"] + " " + (h["Libellé d'origine"].map(as_text) if "Libellé d'origine"
+                                                       in h.columns else ""))
     a["montant"] = a["q"] * a["pu"]
     bc, bl = ctx.load("BC"), ctx.load("BC_LIGNES")
     st_bc = dict(zip(bc["ID_BC"].map(as_text), bc["Statut"].map(as_text)))

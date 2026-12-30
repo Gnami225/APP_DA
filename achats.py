@@ -1196,40 +1196,6 @@ def detail_bc(ctx, b: dict, key: str, annuler: bool = False):
             maj_statut_tcp(ctx, as_text(b.get("ID_TCP")))
             ctx.refresh(False)
             st.rerun()
-    if admin and statut == "Validé":
-        with c2.popover("↩ Remettre en Émis"):
-            st.caption("La validation est effacée : le BC repart dans « Validation BC » et doit être validé à nouveau. "
-                       "Impossible si une livraison ou un enlèvement est déjà enregistré.")
-            if st.button("Confirmer la remise en Émis", type="primary", key=f"{key}-reemis"):
-                err = remettre_emis(ctx, as_text(b["ID_BC"]))
-                if err:
-                    st.error(err)
-                else:
-                    msg = f"BC {as_text(b['N° BC'])} remis en « Émis » : il est à valider à nouveau."
-                    st.session_state["vbc_msg" if key == "vbc" else "lbc_msg"] = msg
-                    st.rerun()
-
-
-def remettre_emis(ctx, id_bc: str) -> str:
-    """Admin : BC validé -> Émis (validation effacée). Contrôles sur la base à jour ; renvoie l'erreur, "" si fait."""
-    if ctx.user.get("Rôle") != "Admin":
-        return "Action réservée à l'administrateur."
-    store = ctx.get_store()
-    bc = store.read("BC")
-    bc = bc.loc[bc["ID_BC"].map(as_text) == id_bc]
-    if not len(bc) or as_text(bc.iloc[0]["Statut"]) != "Validé":
-        return "Ce BC n'est plus « Validé » : actualisez la page."
-    bl, lv, en = store.read("BC_LIGNES"), store.read("LIVRAISONS"), store.read("ENLEVEMENTS")
-    livre = (bl.loc[bl["ID_BC"].map(as_text) == id_bc, "Qté livrée"].map(to_num) > 0).any()
-    if livre or (lv["ID_BC"].map(as_text) == id_bc).any():
-        return "Livraison déjà enregistrée sur ce BC : il ne peut plus repasser en Émis."
-    if ((en["ID_BC"].map(as_text) == id_bc) & (en["Statut"].map(as_text) != "Annulé")).any():
-        return "Enlèvement déjà enregistré sur ce BC : il ne peut plus repasser en Émis."
-    store.update("BC", "ID_BC", id_bc, {
-        "Statut": "Émis", "Validé par": "", "Date validation": "", "Validé le": "", "Validé en tant que": "",
-        "Motif rejet": "", "Modifié le": maintenant(), "Modifié par": ctx.user.get("Nom", "")})
-    ctx.refresh(False)
-    return ""
 
 
 def modifier_bc(ctx, b: dict, l: pd.DataFrame, suffixe: str = ""):
@@ -2045,62 +2011,70 @@ def analyses_achats(ctx):
 
 
 def _analyses_achats(ctx):
-    bc, bl, tcp = ctx.load("BC"), ctx.load("BC_LIGNES"), ctx.load("TCP")
+    import stats
+    bc, tcp = ctx.load("BC"), ctx.load("TCP")
     st.markdown("#### Achats")
-    if not len(bc):
-        st.info("Pas encore de bon de commande.")
+    tout = stats.base(ctx)
+    if not len(tout) and not len(bc):
+        st.info("Pas encore d'achat : ni BC dans l'application, ni historique importé.")
         return
-    val = bc.loc[bc["Statut"].map(as_text) == "Validé"].copy()
-    val["HT"] = val["Total HT"].map(to_num)
-    actifs = set(val["ID_BC"].map(as_text))
-    blv = bl.loc[bl["ID_BC"].map(as_text).isin(actifs).astype(bool)].copy()
-    blv["Montant"] = blv["Montant HT"].map(to_num)
-    blv["PU"] = blv["Prix unitaire HT"].map(to_num)
-    blv["Qté"] = blv["Quantité"].map(to_num)
+    # base commune à toutes les analyses : BC antérieurs (historique importé, reprise) + BC validés de l'application,
+    # un BC présent dans l'application remplaçant sa ligne d'historique ; lignes aberrantes écartées
+    df = tout.loc[(tout["statut"] == "Validé") & ~tout["aberrant"]].copy() if len(tout) else tout
+    df["origine"] = df["source"].map(lambda x: "App" if x == "Application" else "BC antérieurs") if len(df) else ""
+    c1, c2 = st.columns([2, 3], vertical_alignment="center")
+    src = c1.segmented_control("Source", ["Tout", "BC antérieurs", "App"], default="Tout", key="an-ach-src") or "Tout"
+    if len(df):
+        ant, app_ = df.loc[df["origine"] == "BC antérieurs"], df.loc[df["origine"] == "App"]
+        d0, d1 = df["date"].min(), df["date"].max()
+        c2.caption(f"Du {d0:%d/%m/%Y} au {d1:%d/%m/%Y} · **{fmt_montant(df['montant'].sum())} F** sur "
+                   f"{df['bc'].nunique()} BC, dont **{fmt_montant(ant['montant'].sum())} F de BC antérieurs** "
+                   f"({ant['bc'].nunique()} BC) et {fmt_montant(app_['montant'].sum())} F saisis dans l'app "
+                   f"({app_['bc'].nunique()} BC). Lignes aberrantes écartées : voir Statistiques › Contrôles.")
+    if src != "Tout" and len(df):
+        df = df.loc[df["origine"] == src]
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("BC validés", len(val))
-    k2.metric("Montant HT validé", f"{fmt_montant(val['HT'].sum())} F")
-    k3.metric("BC en attente", int((bc["Statut"] == "Émis").sum()))
+    k1.metric("BC validés", df["bc"].nunique() if len(df) else 0)
+    k2.metric("Montant HT validé", f"{fmt_montant(df['montant'].sum() if len(df) else 0)} F")
+    k3.metric("BC en attente", int((bc["Statut"] == "Émis").sum()) if len(bc) else 0)
     k4.metric("DA validées à commander", len(da_ouvertes(ctx)))
-
-    val["Mois"] = val["Date BC"].map(lambda v: (to_date(v) or date(1900, 1, 1)).strftime("%Y-%m"))
-    noms_ch = ctx.refs()["chantiers"]
-    mois = (val.assign(Chantier=val["Chantier"].map(lambda c: noms_ch.get(as_text(c), as_text(c))),
-                       **{"Montant HT": val["HT"]})
-            .groupby(["Mois", "Chantier"], as_index=False)["Montant HT"].sum())
-    graphs.empile_mois(mois, "Mois", "Chantier", "Montant HT", "Achats validés par mois et par chantier", "ach-mois",
-                       unite="F CFA")
-    pf_ = (val.groupby("Fournisseur").agg(**{"Montant HT": ("HT", "sum"), "BC": ("ID_BC", "size")})
-           .sort_values("Montant HT", ascending=False).reset_index())
-    graphs.barres(pf_, "Fournisseur", "Montant HT", "Principaux fournisseurs (montant HT validé)", "ach-four",
-                  unite="F CFA", infos=["BC"])
-    if len(blv):
-        art = ctx.load("ARTICLES")
-        fam = dict(zip(art["Code Article"].map(as_text), art["Famille"].map(as_text)))
-        pfam = (blv.assign(Famille=blv["Code Article"].map(lambda c: fam.get(as_text(c)) or "Hors catalogue"))
-                .groupby("Famille", as_index=False)["Montant"].sum().rename(columns={"Montant": "Montant HT"}))
+    if not len(df):
+        st.info("Aucun achat pour cette source.")
+    else:
+        mois = (df.rename(columns={"mois": "Mois", "chantier": "Chantier"})
+                .groupby(["Mois", "Chantier"], as_index=False)["montant"].sum().rename(columns={"montant": "Montant HT"}))
+        graphs.empile_mois(mois, "Mois", "Chantier", "Montant HT", "Achats validés par mois et par chantier",
+                           "ach-mois", unite="F CFA")
+        pf_ = (df.groupby("four").agg(**{"Montant HT": ("montant", "sum"), "BC": ("bc", "nunique")})
+               .sort_values("Montant HT", ascending=False).reset_index().rename(columns={"four": "Fournisseur"}))
+        graphs.barres(pf_, "Fournisseur", "Montant HT", "Principaux fournisseurs (montant HT validé)", "ach-four",
+                      unite="F CFA", infos=["BC"])
+        pfam = (df.assign(Famille=df["famille"].replace(stats.HORS, "Hors catalogue"))
+                .groupby("Famille", as_index=False)["montant"].sum().rename(columns={"montant": "Montant HT"}))
         graphs.barres(pfam, "Famille", "Montant HT", "Dépenses par famille d'articles (HT validé)", "ach-fam",
                       unite="F CFA", top=12)
         c1, c2 = st.columns(2)
         with c1:
-            pch = (val.assign(Chantier=val["Chantier"].map(lambda c: noms_ch.get(as_text(c), as_text(c)) or "—"))
-                   .groupby("Chantier").agg(**{"Montant HT": ("HT", "sum"), "BC": ("ID_BC", "size")}).reset_index())
+            pch = (df.groupby("chantier").agg(**{"Montant HT": ("montant", "sum"), "BC": ("bc", "nunique")})
+                   .reset_index().rename(columns={"chantier": "Chantier"}))
             graphs.barres(pch, "Chantier", "Montant HT", "Achats validés par chantier", "ach-ch", unite="F CFA",
                           infos=["BC"])
         with c2:
-            peq = blv.loc[blv["Code_Parc"].map(as_text) != ""]
-            peq = (peq.assign(Équipement=peq["Code_Parc"].map(lambda c: as_text(c).upper()))
-                   .groupby("Équipement").agg(**{"Montant HT": ("Montant", "sum"), "Lignes": ("ID_LigneBC", "size")})
+            peq = df.loc[df["parc"].map(as_text) != ""]
+            peq = (peq.assign(Équipement=peq["parc"].map(lambda c: as_text(c).upper()))
+                   .groupby("Équipement").agg(**{"Montant HT": ("montant", "sum"), "Lignes": ("montant", "size")})
                    .reset_index())
             graphs.barres(peq, "Équipement", "Montant HT", "Achats validés par équipement (code parc)", "ach-eq",
                           unite="F CFA", infos=["Lignes"], couleur=graphs.SERIES[2])
+            st.caption("BC antérieurs : rattachés à un équipement quand son code parc est écrit dans la désignation.")
 
-    st.markdown("##### Prix par article (BC validés)")
-    if len(blv):
-        pr = (blv.groupby(["Désignation", "Référence", "Unité"])
-              .agg(Commandes=("ID_BC", "nunique"), Qté=("Qté", "sum"), Fournisseurs=("Fournisseur", "nunique"),
-                   **{"PU min": ("PU", "min"), "PU moyen": ("PU", "mean"), "PU max": ("PU", "max")}, Montant=("Montant", "sum"))
-              .sort_values("Montant", ascending=False).reset_index())
+        st.markdown("##### Prix par article (BC validés)")
+        pr = (df.groupby(["des", "ref", "unite"])
+              .agg(Commandes=("bc", "nunique"), Qté=("q", "sum"), Fournisseurs=("four", "nunique"),
+                   **{"PU min": ("pu", "min"), "PU moyen": ("pu", "mean"), "PU max": ("pu", "max")},
+                   Montant=("montant", "sum"), **{"Dernier achat": ("date", "max")})
+              .sort_values("Montant", ascending=False).reset_index()
+              .rename(columns={"des": "Désignation", "ref": "Référence", "unite": "Unité"}))
         des = st.selectbox("Filtrer sur une désignation", sorted(pr["Désignation"].unique()), index=None,
                            key="an-ach-des", placeholder="Toutes")
         if des:
@@ -2108,16 +2082,23 @@ def _analyses_achats(ctx):
         aff = pr.copy()
         for c in ("PU min", "PU moyen", "PU max", "Montant"):
             aff[c] = aff[c].map(fmt_montant)
-        st.dataframe(aff.head(200), hide_index=True, width="stretch")
+        aff["Dernier achat"] = aff["Dernier achat"].dt.strftime("%d/%m/%Y")
+        st.dataframe(aff.head(300), hide_index=True, width="stretch")
         if des:
-            hist = blv.loc[blv["Désignation"] == des].sort_values("Date BC")
-            h = hist.assign(Date=pd.to_datetime(hist["Date BC"].map(to_date)))
-            graphs.courbe(h.rename(columns={"PU": "Prix unitaire HT"}), "Date", "Prix unitaire HT",
-                          f"{des} : prix payés", "ach-pu", unite="F CFA",
+            hist = df.loc[df["des"] == des].sort_values("date")
+            h = hist.rename(columns={"date": "Date", "pu": "Prix unitaire HT", "bc": "N° BC", "four": "Fournisseur",
+                                     "ref": "Référence"})
+            graphs.courbe(h, "Date", "Prix unitaire HT", f"{des} : prix payés", "ach-pu", unite="F CFA",
                           infos=["N° BC", "Fournisseur", "Référence"],
-                          table=hist[["Date BC", "N° BC", "Référence", "Fournisseur", "Qté", "Unité", "PU"]]
-                          .assign(PU=lambda d: d["PU"].map(fmt_montant)))
+                          table=pd.DataFrame({"Date BC": hist["date"].dt.strftime("%d/%m/%Y"), "N° BC": hist["bc"],
+                                              "Référence": hist["ref"], "Fournisseur": hist["four"], "Qté": hist["q"],
+                                              "Unité": hist["unite"], "PU": hist["pu"].map(fmt_montant),
+                                              "Source": hist["origine"]}))
 
+    st.markdown("##### Circuit dans l'application")
+    st.caption("Délais, TCP et livraisons : uniquement les BC saisis dans l'application (l'historique ne contient ni "
+               "DA, ni TCP, ni dates de livraison).")
+    val = bc.loc[bc["Statut"].map(as_text) == "Validé"].copy() if len(bc) else bc
     # délai DA validée -> BC
     da = ctx.load("DA")
     dv = dict(zip(da["ID_DA"].map(as_text), da["Date validation"].map(to_date)))

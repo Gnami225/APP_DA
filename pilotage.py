@@ -52,7 +52,8 @@ def a_faire(ctx) -> dict[str, pd.DataFrame]:
             "Date BC": v["Date BC"].map(fmt_date), "Âge (j)": v["Âge (j)"], "Livraison": v["Livraison"],
             "Reliquat HT (F)": v["Reliquat HT"].map(fmt_montant)}).sort_values("Âge (j)", ascending=False)
     fo = ctx.load("FOURNISSEURS")
-    avec_bc = {" ".join(as_text(x).upper().split()) for x in ctx.load("BC")["Fournisseur"]}
+    avec_bc = {" ".join(as_text(x).upper().split())  # BC de l'app + BC antérieurs (historique importé)
+               for x in list(ctx.load("BC")["Fournisseur"]) + list(ctx.load("PRIX_HISTORIQUE")["Fournisseur"])}
     pr = fo.loc[(fo["Statut"].map(as_text) == "Prospect")
                 & ~fo["Nom"].map(lambda x: " ".join(as_text(x).upper().split())).isin(avec_bc)]
     if len(pr):
